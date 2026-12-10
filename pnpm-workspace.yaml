@@ -84,7 +84,7 @@ catalog:
   typescript-eslint: ^8.71.2
   vite: ^8.3.4
   vitest: ^5.0.4
-  ws: ^8.22.0
+  ws: ^8.23.0
   yaml: ^2.9.1
   zod: ^4.6.7
 
@@ -113,10 +113,22 @@ overrides:
   'query-string>decode-uri-component': ^0.5.1
   # Expo tooling compatibility is exercised by mobile tooling tests and export.
   '@expo/cli>zod': ^4.6.7
-  # node-forge <= 1.4.2 (GHSA-j8rw-jp99-435v, GHSA-6889-vf6x-f3g5 and two more): Expo's CLI and code
-  # signing certificates; 1.4.3 is a patch release with the fixes.
-  'node-forge@<1.4.3': ^1.4.3
-  'glob@>=9.0.0 <14.0.2': ^14.0.2
+  # node-forge <= 1.4.3 (GHSA-j8rw-jp99-435v, GHSA-6889-vf6x-f3g5, GHSA-w73w-hhm4-q25p and two more):
+  # Expo's CLI and code signing certificates; 1.4.4 is a patch release with the fixes.
+  'node-forge@<1.4.4': ^1.4.4
+  'glob@>=9.0.0 <14.0.6': ^14.0.6
+  # Patch and minor releases with the fixes; the callers are Expo, React Native and Electron build tools.
+  'cross-spawn@>=7.0.0 <7.1.1': ^7.1.1
+  'ws@>=7.0.0 <7.5.14': ^7.5.14
+  'ws@>=8.0.0 <8.23.0': ^8.23.0
+  'terser@>=5.0.0 <5.51.3': ^5.51.3
+  'minimatch@>=11.0.0 <11.0.8': ^11.0.8
+  # The server parses fetched pages with linkedom, so this one is reachable from untrusted input.
+  # The 6.x copy belongs to react-native-svg's optional CSS entry (`react-native-svg/css`), which
+  # the mobile app does not import; it has no patched 6.x release, so it moves to 8 as well.
+  'css-what@<8.1.0': ^8.1.0
+  # node-gyp, through electron-builder's native module rebuild.
+  'tar@<8.0.2': ^8.0.2
   'esbuild@>=0.27.3 <0.28.1': ^0.28.1
 
 # Advisories `pnpm audit` may ignore, each with the reason.
@@ -142,6 +154,20 @@ auditConfig:
     # entry and add an override as soon as a fixed picomatch ships
     # (micromatch/picomatch pull request 235).
     - GHSA-fc5q-39xc-vjpf
+    # minimatch <= 11.0.7 (`minimatch.escape()` output can match more or less than
+    # its input). The 11.x copies are overridden to the fixed 11.0.8 above. The
+    # 9.x and 10.x copies have no fixed release and are reached only by ESLint and
+    # electron-builder, the same development and packaging tools as the first
+    # entry in this list, matching patterns from this repository. Drop this once
+    # those tools move to 11.
+    - GHSA-c859-jr93-m5j4
+    # glob <= 14.0.5 (an absolute `ignore` pattern is skipped when the working
+    # directory path contains braces). Every glob 9 and later is overridden to the
+    # fixed 14.0.6 above. What remains is glob 7, which has no fixed release and a
+    # different API, so no override can clear it. Only Jest 29, React Native's
+    # code generator, @electron/asar and rimraf reach it, all build and test
+    # tools run on paths from this repository. Drop this once they leave glob 7.
+    - GHSA-c6wh-w8c3-cv3g
 
 patchedDependencies:
   deepmerge@4.3.1: patches/deepmerge@4.3.1.patch
