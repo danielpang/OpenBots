@@ -505,3 +505,43 @@ describe('artifact_sharing backfill (plan 21.11)', () => {
     ).rejects.toThrow(/bots_public_slug_format/);
   });
 });
+
+describe('waitlist_admissions backfill (managed waitlist)', () => {
+  let client: PGlite;
+  let db: Db;
+  const ada = ID(201);
+  const bea = ID(202);
+  const later = ID(203);
+
+  beforeAll(async () => {
+    client = new PGlite({ extensions: { vector } });
+    db = drizzle(client, { schema }) as unknown as Db;
+    await migrateBefore(db, 'waitlist_admissions');
+    await client.exec(`
+      INSERT INTO users (id, name, email, email_verified) VALUES
+        ('${ada}', 'Ada', 'ada@example.com', true),
+        ('${bea}', 'Bea', 'bea@example.com', false);
+    `);
+    await migrateBefore(db);
+  }, 60_000);
+
+  afterAll(async () => {
+    await client?.close();
+  });
+
+  it('lets in every account made before it, and no account made after', async () => {
+    const before = await db
+      .select({ id: schema.users.id, admittedAt: schema.users.admittedAt })
+      .from(schema.users);
+    expect(before).toHaveLength(2);
+    for (const user of before) expect(user.admittedAt, user.id).toBeInstanceOf(Date);
+    await client.exec(
+      `INSERT INTO users (id, name, email) VALUES ('${later}', 'Cy', 'cy@example.com')`,
+    );
+    const [cy] = await db
+      .select({ admittedAt: schema.users.admittedAt })
+      .from(schema.users)
+      .where(eq(schema.users.id, later));
+    expect(cy!.admittedAt).toBeNull();
+  });
+});

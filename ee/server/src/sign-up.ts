@@ -10,7 +10,7 @@ import { z } from '@hono/zod-openapi';
 import type { BetterAuthPlugin } from 'better-auth';
 import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
-import { and, count, desc, eq, gt, lte } from 'drizzle-orm';
+import { and, desc, eq, gt, lte } from 'drizzle-orm';
 import type { ExtensionContext } from '@openbots/server';
 import type { Config } from '@openbots/server/config';
 import { schema, type Db } from '@openbots/server/db/client';
@@ -23,14 +23,14 @@ import {
   sendVerificationCode,
   type EmailOptions,
 } from './email.js';
-import { invitationProof } from './invitations.js';
 
 // Email sign-up on the managed service (plan 21.6): email first, credentials
 // after, so whoever holds the inbox sets the password.
 //
 // 1. POST /api/auth/sign-up/start {email, invite?}: no user and no password,
 //    only a pending request for the address, bound to a random id in an
-//    HttpOnly cookie, and a 6-digit code emailed to the address. When the
+//    HttpOnly cookie, and a 6-digit code emailed to the address. `invite`
+//    is ignored (below). When the
 //    address already has an account, the email says someone tried to sign
 //    up with it instead, and the answer is the same.
 // 2. POST /api/auth/sign-up/verify {code}: the code of this request, once.
@@ -43,8 +43,8 @@ import { invitationProof } from './invitations.js';
 // Nothing an unauthenticated request does deletes or replaces an account.
 // Limits, and why these numbers:
 // - Per IP first: 20 sign-ups and 50 code tries an hour.
-// - Sends per address: 10 an hour and 20 a day, counted only for a request
-//   that passed the policy checks, before anything is made or sent.
+// - Sends per address: 10 an hour and 20 a day, counted before anything is
+//   made or sent.
 // - Tries: 5 per code, then that code is dead; and 15 failed tries per
 //   address in a rolling hour across all its codes, after which the address
 //   cannot verify until the hour clears. A correct code never counts.
@@ -55,9 +55,12 @@ import { invitationProof } from './invitations.js';
 // blocks new codes for it for up to a day. Codes last 10 minutes, are stored as an
 // HMAC bound to their request, and compared in constant time. A code
 // reaches a log only on a development server without email that sets
-// OPENBOTS_DEV_LOG_EMAIL_LINKS (refused in production). The invite of
-// /sign-up?invite=<id> travels with the request; invite mode checks it at
-// both ends.
+// OPENBOTS_DEV_LOG_EMAIL_LINKS (refused in production).
+//
+// Anyone may sign up (the waitlist, waitlist/, decides who may then set up
+// Bots). The `invite` of /sign-up?invite=<id> is still accepted, from apps
+// and pages that send it, and ignored: the invitation is accepted after
+// sign-in, from /onboarding?invite=<id>, where its address is checked.
 
 export const CODE_LENGTH = 6;
 export const CODE_MINUTES = 10;
@@ -79,7 +82,6 @@ interface Pending {
   email: string;
   /** HMAC of the code, null once used or when the address has an account. */
   mac: string | null;
-  invite: string | null;
   /** Tries so far; at CODE_TRIES the code is dead. */
   tries: number;
   confirmed: boolean;
@@ -124,28 +126,6 @@ const dead = () =>
 
 /** The caller's address, as the server's edge saw it; none for a call without a socket. */
 const ipOf = (request: Request | undefined) => request?.headers.get(CLIENT_IP_HEADER) ?? null;
-
-/** Invite mode lets in the first user and someone with a pending invitation for the address. */
-export async function signUpAllowed(
-  config: Pick<Config, 'signupMode'>,
-  db: Db,
-  email: string,
-  invite: unknown,
-): Promise<boolean> {
-  if (config.signupMode === 'open') return true;
-  const [users] = await db.select({ n: count() }).from(schema.users);
-  if (!users?.n) return true;
-  return (await invitationProof(db, email, invite)) !== null;
-}
-
-export function inviteRequired() {
-  // Not FORBIDDEN: better-auth answers that from a user hook with a fake
-  // success, to hide which addresses have accounts.
-  return new APIError('BAD_REQUEST', {
-    code: 'INVITE_REQUIRED',
-    message: 'Signing up here needs the link from your invite',
-  });
-}
 
 export function signUpPlugin(
   { config, db, logger, infra }: ExtensionContext,
@@ -213,9 +193,7 @@ export function signUpPlugin(
             }
           }
           const address = ctx.body.email.trim().toLowerCase();
-          const invite = ctx.body.invite ?? null;
-          if (!(await signUpAllowed(config, db, address, invite))) throw inviteRequired();
-          // Counted against the address only now, and before anything is made or sent.
+          // Counted against the address before anything is made or sent.
           const sends = await infra.limiter.consume(`sign-up-send:${address}`, {
             window: 3600,
             max: SENDS_PER_HOUR,
@@ -241,7 +219,6 @@ export function signUpPlugin(
           const pending: Pending = {
             email: address,
             mac: code ? codeMac(config, identifier, code) : null,
-            invite,
             tries: 0,
             confirmed: false,
           };
@@ -332,10 +309,6 @@ export function signUpPlugin(
               code: 'PASSWORD_TOO_LONG',
               message: 'Password too long',
             });
-          }
-          // The invite may have been revoked since step 1.
-          if (!(await signUpAllowed(config, db, pending.email, pending.invite))) {
-            throw inviteRequired();
           }
           // Once: the request is gone whatever happens next.
           const [taken] = await db

@@ -10,12 +10,29 @@ import { CloudSignInCancelled, cloudCapabilities, type CloudOffer } from '../api
 import { parsePairingLink } from '../hosts/pairing';
 import { parseConnectionQr } from '../hosts/connection-qr';
 import { Button, Card, Empty, ErrorNote, Field, Icon, Label, Page } from '../components/ui';
+import { onWaitlist, WAITLIST_TEXT, WAITLIST_TITLE } from '../api/waitlist';
 
 const cloudUrl =
   typeof Constants.expoConfig?.extra?.cloudUrl === 'string'
     ? Constants.expoConfig.extra.cloudUrl
     : undefined;
 const NOTHING: CloudOffer = { browser: false, apple: false };
+
+/**
+ * A sign-in's error, or, when OpenBots Cloud answered that the account is on
+ * its waitlist (api/waitlist.ts), that they are waiting. Nothing was saved.
+ */
+export function SignInError({ error }: { error: unknown }) {
+  if (!onWaitlist(error)) return <ErrorNote error={error} />;
+  return (
+    <Card>
+      <Label size={17} weight="600">
+        {WAITLIST_TITLE}
+      </Label>
+      <Label muted>{WAITLIST_TEXT}</Label>
+    </Card>
+  );
+}
 
 /**
  * What OpenBots Cloud offers here, from its capabilities: sign-in in the
@@ -71,7 +88,7 @@ export function CloudSignInCard() {
           ? 'Sign in or create your account in the browser. This device gets its own key, which you can revoke from Devices on the web.'
           : 'Sign in with Apple. This device gets its own key, which you can revoke from Devices on the web.'}
       </Label>
-      <ErrorNote error={error} />
+      <SignInError error={error} />
       {offer.browser ? (
         <Button
           title="Sign in to OpenBots Cloud"
@@ -301,7 +318,7 @@ export function ConnectScreen() {
           editable={!busy}
         />
       </View>
-      <ErrorNote error={error} />
+      <SignInError error={error} />
       <Button
         title={mode === 'signin' ? 'Sign in securely' : 'Connect securely'}
         loading={busy}

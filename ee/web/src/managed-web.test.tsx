@@ -87,6 +87,38 @@ describe('the managed web app', () => {
     expect(html).toContain('Or create a new one.');
   });
 
+  it('tells someone on the waitlist they are waiting, with no way to set anything up', () => {
+    const held = { ...me('member'), role: null, workspace: null, limits: null, waitlisted: true };
+    const html = render(<Onboarding me={held} />, [[organizationsQuery.queryKey, { items: [] }]]);
+    expect(text(html)).toContain('You are on the waitlist');
+    expect(text(html)).toContain('Sign out');
+    expect(text(html)).not.toContain('Create your organization');
+    expect(html).not.toContain('<input');
+    expect(html).not.toMatch(/[–—]/);
+    expect(text(html)).not.toMatch(/PostHog|Sprite|Fly/);
+  });
+
+  it('lets someone on the waitlist join through a teammate invite', () => {
+    const id = '00000000-0000-4000-8000-0000000000c2';
+    const held = { ...me('member'), role: null, workspace: null, limits: null, waitlisted: true };
+    const html = text(
+      render(<Onboarding me={held} invite={id} />, [
+        [
+          invitationQuery(id).queryKey,
+          {
+            id,
+            organization: 'Acme',
+            role: 'member',
+            invitedBy: 'Bob',
+            expiresAt: '2026-11-01T00:00:00.000Z',
+          },
+        ],
+      ]),
+    );
+    expect(html).toContain('Join Acme');
+    expect(html).not.toContain('You are on the waitlist');
+  });
+
   it('joins an invite without the onboarding step', () => {
     const id = '00000000-0000-4000-8000-0000000000c1';
     const html = text(

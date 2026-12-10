@@ -58,6 +58,10 @@ export const MeSchema = z
     limits: z.object(LimitsSchema.shape).nullable().openapi({
       description: "The active organization's limits; null without one",
     }),
+    waitlisted: z.boolean().optional().openapi({
+      description:
+        'The account is on the waitlist of the managed service: every route but a few (this one, its invitations, signing out) answers 403 `WAITLISTED` until it is let in. Absent where there is no waitlist, as on a self-hosted install.',
+    }),
   })
   .openapi('Me');
 
@@ -147,6 +151,7 @@ export const meRoutes = createRouter()
               ? { id: workspace.id, name: workspace.name, suspended: membership.suspended }
               : null,
           limits: settings?.limits ?? null,
+          ...(account.waitlisted !== undefined ? { waitlisted: account.waitlisted } : {}),
         },
         200,
       );

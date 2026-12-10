@@ -67,6 +67,17 @@ describe('OpenBots Cloud sign-in', () => {
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
+  it('says the account is on the waitlist when the server holds it, and stays here', async () => {
+    mockSignIn.mockRejectedValueOnce(
+      Object.assign(new Error('You are on the waitlist.'), { status: 403, code: 'WAITLISTED' }),
+    );
+    render(<CloudSignInCard />);
+    fireEvent.press(await screen.findByRole('button', { name: 'Sign in to OpenBots Cloud' }));
+    await waitFor(() => expect(screen.getByText('You are on the waitlist')).toBeTruthy());
+    expect(screen.getByText(/we will let you in as soon as we can/)).toBeTruthy();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
   it('offers no native Apple button in a build without the entitlement', async () => {
     mockOffer.mockResolvedValue({ browser: true, apple: true });
     render(<CloudSignInCard />);

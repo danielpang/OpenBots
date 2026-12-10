@@ -7,9 +7,9 @@ import { ORIGIN, createTestApp, type TestApp } from '@openbots/server/test-app';
 import { appleFromEnv, managedExtensions } from './index.js';
 import { emailTo, mailbox, post, sessionOf, signUpByEmail } from './testing.js';
 
-// Sign-in on the hosted service (phase 4): invite-only sign-up holds for
-// Sign in with Apple too, and the iOS and Mac apps sign in through the
-// browser into the organization the person works in.
+// Sign-in on the hosted service (phase 4, phase 5): sign-up is open, Sign in
+// with Apple in the iOS app included, and the iOS and Mac apps sign in
+// through the browser into the organization the person works in.
 
 const P8 = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   .privateKey.export({ type: 'pkcs8', format: 'pem' })
@@ -67,7 +67,7 @@ describe('hosted sign-in', () => {
     appleKey = pair.privateKey;
     const jwk: JWK = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'RS256' };
     t = await createTestApp(
-      { OPENBOTS_DEPLOYMENT: 'managed', OPENBOTS_SIGNUP_MODE: 'invite' },
+      { OPENBOTS_DEPLOYMENT: 'managed' },
       {
         extensions: managedExtensions({
           email: emailTo(mail),
@@ -83,25 +83,28 @@ describe('hosted sign-in', () => {
   });
   afterAll(() => t.close());
 
-  it('refuses a native Apple sign-up without an invitation, and makes no account', async () => {
+  it('makes an account from a native Apple sign-in with no invitation', async () => {
     const token = await appleToken('n1', 'apple.stranger', 'stranger@example.com');
     const res = await post(t, '/api/auth/sign-in/social', {
       provider: 'apple',
       idToken: { token, nonce: 'n1' },
     });
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ code: 'INVITE_REQUIRED' });
-    const rows = await t.db
+    expect(res.status, await res.clone().text()).toBe(200);
+    const [user] = await t.db
       .select()
       .from(schema.users)
       .where(eq(schema.users.email, 'stranger@example.com'));
-    expect(rows).toEqual([]);
+    expect(user).toMatchObject({ emailVerified: true });
+    // Signed in, with no organization yet: onboarding comes next.
+    const me = await call(sessionOf(res)!, 'GET', '/me');
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({ workspace: null, waitlisted: false });
   });
 
-  it('refuses an email sign-up without an invitation', async () => {
+  it('lets anyone start an email sign-up', async () => {
     const res = await post(t, '/api/auth/sign-up/start', { email: 'walk-in@example.com' });
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ code: 'INVITE_REQUIRED' });
+    expect(res.status).toBe(200);
+    expect(mail.code('walk-in@example.com')).toMatch(/^\d{6}$/);
   });
 
   it('signs an invited member into the Mac app, in their organization, as a device', async () => {

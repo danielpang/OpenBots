@@ -35,10 +35,14 @@ export const SECRET_ENV_VARS = [
 
 /**
  * Secrets only the managed build (ee/server) reads, each with
- * `secretFromEnv`: Sign in with Apple's key. docker/entrypoint.sh, which
- * both builds' images run, files them too, after the core's.
+ * `secretFromEnv`: Sign in with Apple's key and the waitlist's flag service
+ * key. docker/entrypoint.sh, which both builds' images run, files them too,
+ * after the core's.
  */
-export const MANAGED_SECRET_ENV_VARS = ['APPLE_PRIVATE_KEY'] as const;
+export const MANAGED_SECRET_ENV_VARS = [
+  'APPLE_PRIVATE_KEY',
+  'OPENBOTS_WAITLIST_POSTHOG_KEY',
+] as const;
 
 export interface ResolvedEnv {
   /** The environment with every NAME_FILE read into NAME. */

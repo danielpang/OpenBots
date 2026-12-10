@@ -10,7 +10,7 @@ import { parseMasterKey } from '@openbots/server/secrets';
 import { recordAudit } from '@openbots/server/services/audit';
 import { ac, roles } from './access.js';
 import { invitationProof, UUID } from './invitations.js';
-import { signUpAllowed, inviteRequired } from './sign-up.js';
+import { admitAccount } from './waitlist/store.js';
 import { asDirectory, inWorkspace } from '@openbots/server/db/scope';
 
 // better-auth on the managed service (plan 21.5): the organization plugin,
@@ -25,14 +25,16 @@ import { asDirectory, inWorkspace } from '@openbots/server/db/scope';
 // served: routes.ts calls the ones it needs through `auth.api`, with the
 // checks they need and an audit row, and does the rest itself.
 //
-// Sign-up (OPENBOTS_SIGNUP_MODE): `open` lets anyone sign up; `invite`
-// (and `first_user_admin`, its old name) lets only the first user and
-// someone who brings the invitation from their link for the address they
-// sign up with: `invite` in the sign-up body (as /sign-up?invite=<id>
-// sends it), or for a GitHub or Google sign-up, a short-lived signed
-// cookie set when they start it from that page (`inviteCookie`), checked
-// against the provider's verified address. Knowing an invited address is
-// not enough.
+// Sign-up is open: anyone may make an account, by email, GitHub, Google or
+// Sign in with Apple (on the web or natively in the iOS app), and sign in.
+// The waitlist (waitlist/) decides who may then set up Bots. A GitHub or
+// Google sign-up started from an invite link carries the invitation in a
+// short-lived signed cookie (`inviteCookie`); when the provider verified
+// the invited address, the new account joins that organization at once,
+// and joining through a teammate's invitation lets them past the waitlist.
+// Knowing an invited address is not enough: the invitation is for that
+// address only, here and when it is accepted (organizations.ts).
+// OPENBOTS_SIGNUP_MODE is not read.
 //
 // Email sign-up is sign-up.ts: the email first, confirmed with a code, then
 // the name and password. better-auth's own /sign-up/email and verification
@@ -141,15 +143,9 @@ type HookContext =
 
 const isOAuthCallback = (ctx: HookContext) => ctx?.path?.startsWith('/callback') ?? false;
 
-/** The invite a sign-up proves, from its body or, for GitHub and Google, its cookie. */
-function inviteOf(config: Pick<Config, 'masterKey'>, ctx: HookContext): unknown {
-  if (isOAuthCallback(ctx)) {
-    return readInviteCookie(
-      config,
-      cookieFrom(ctx?.request?.headers ?? ctx?.headers, INVITE_COOKIE),
-    );
-  }
-  return (ctx?.body as { invite?: unknown } | undefined)?.invite;
+/** The invite a GitHub or Google sign-up started from, from its signed cookie. */
+function inviteOf(config: Pick<Config, 'masterKey'>, ctx: HookContext): string | null {
+  return readInviteCookie(config, cookieFrom(ctx?.request?.headers ?? ctx?.headers, INVITE_COOKIE));
 }
 
 /** The policy plugin: sign-up, email codes, the session's organization, and closed endpoints. */
@@ -166,18 +162,12 @@ export function managedPolicyPlugin({ config, db }: ExtensionContext): BetterAut
           user: {
             create: {
               before: async (user, ctx) => {
-                // sign-up.ts checks the policy itself, at both ends of its flow.
-                if (ctx?.path === '/sign-up/complete') return;
-                const invite = inviteOf(config, ctx);
                 // A GitHub or Google address the provider verified, with the
-                // invite from its link, joins on creation (below).
-                if (isOAuthCallback(ctx) && user.emailVerified && ctx) {
-                  const proof = await invitationProof(db, user.email, invite);
-                  if (proof) acceptOnCreate.set(ctx, proof);
-                }
-                // A provider address nobody verified proves no invite.
-                const proof = isOAuthCallback(ctx) && !user.emailVerified ? null : invite;
-                if (!(await signUpAllowed(config, db, user.email, proof))) throw inviteRequired();
+                // invite from its link, joins on creation (below). A provider
+                // address nobody verified proves no invite.
+                if (!isOAuthCallback(ctx) || !user.emailVerified || !ctx) return;
+                const proof = await invitationProof(db, user.email, inviteOf(config, ctx));
+                if (proof) acceptOnCreate.set(ctx, proof);
               },
               after: async (user, ctx) => {
                 const proof = ctx ? acceptOnCreate.get(ctx) : undefined;
@@ -207,6 +197,8 @@ export function managedPolicyPlugin({ config, db }: ExtensionContext): BetterAut
                       targetId: proof.id,
                       metadata: { role: proof.role, via: 'oauth' },
                     });
+                    // Joined through a teammate's invitation: never on the waitlist.
+                    await admitAccount(tx, user.id);
                   }),
                 );
               },

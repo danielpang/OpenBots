@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { schema } from '@openbots/server/db/client';
 import { ORIGIN, createTestApp, type TestApp } from '@openbots/server/test-app';
 import { managedExtensions } from './index.js';
-import { createAccount, emailTo, mailbox, signUpByEmail, startSignUp } from './testing.js';
+import { createAccount, emailTo, mailbox, signUpByEmail } from './testing.js';
 
 // The managed service's organizations end to end (plan 21.6): onboarding,
 // invitations with and without email, roles and the owner rules,
@@ -423,23 +423,24 @@ describe('organizations on the managed service', () => {
   });
 });
 
-describe('sign-up by invitation only', () => {
+describe('open sign-up, with invitations held to their address', () => {
   let t: TestApp;
   const mail = mailbox();
   beforeAll(async () => {
     t = await createTestApp(
-      { OPENBOTS_DEPLOYMENT: 'managed', OPENBOTS_SIGNUP_MODE: 'invite' },
-      { extensions: managedExtensions({ email: emailTo(mail) }) },
+      { OPENBOTS_DEPLOYMENT: 'managed' },
+      { extensions: managedExtensions({ email: emailTo(mail), waitlist: null }) },
     );
   });
   afterAll(() => t.close());
 
-  it('lets the first user in, then only addresses with a pending invitation', async () => {
+  it('lets anyone sign up, and only the invited address accept an invitation', async () => {
     const first = await join(t, 'first@example.com');
     expect(first.res.status).toBe(200);
-    const stranger = await startSignUp(t, 'stranger@example.com');
-    expect(stranger.res.status).toBe(400);
-    expect(await stranger.res.json()).toMatchObject({ code: 'INVITE_REQUIRED' });
+    // No invitation needed, by email or by a server call.
+    const stranger = await signUpByEmail(t, mail, 'stranger@example.com');
+    expect(stranger.res.status).toBe(200);
+    expect((await createAccount(t, 'walk-in@example.com')).status).toBe(200);
     const post = (path: string, body: unknown) =>
       t.app.request(`/api/v1${path}`, {
         method: 'POST',
@@ -450,30 +451,22 @@ describe('sign-up by invitation only', () => {
     const invited = (await (
       await post('/organization/invitations', { email: 'friend@example.com' })
     ).json()) as { id: string };
-    // Knowing the invited address is not enough: the link's invite must come too.
-    const without = await startSignUp(t, 'friend@example.com');
-    expect(without.res.status).toBe(400);
-    expect(await without.res.json()).toMatchObject({ code: 'INVITE_REQUIRED' });
-    const other = (await (
-      await post('/organization/invitations', { email: 'other@example.com' })
-    ).json()) as { id: string };
-    expect((await startSignUp(t, 'friend@example.com', other.id)).res.status).toBe(400);
-    expect((await startSignUp(t, 'friend@example.com', 'not-an-id')).res.status).toBe(400);
-    // A server call is held to the same policy.
-    expect((await createAccount(t, 'friend@example.com', { invite: other.id })).status).toBe(400);
-    // An expired one proves nothing.
-    await t.db
-      .update(schema.invites)
-      .set({ expiresAt: new Date(Date.now() - 1000) })
-      .where(eq(schema.invites.id, invited.id));
-    expect((await startSignUp(t, 'friend@example.com', invited.id)).res.status).toBe(400);
-    await t.db
-      .update(schema.invites)
-      .set({ expiresAt: new Date(Date.now() + 86_400_000) })
-      .where(eq(schema.invites.id, invited.id));
+    // Knowing the link is not enough: another address cannot see or accept it.
+    const seen = await t.app.request(`/api/v1/invitations/${invited.id}`, {
+      headers: { cookie: stranger.cookie! },
+    });
+    expect(seen.status).toBe(404);
+    const taken = await t.app.request(`/api/v1/invitations/${invited.id}/accept`, {
+      method: 'POST',
+      headers: { origin: ORIGIN, cookie: stranger.cookie! },
+    });
+    expect(taken.status).toBe(404);
+    // An invite in the sign-up body is accepted and proves nothing by itself.
     const friend = await signUpByEmail(t, mail, 'friend@example.com', { invite: invited.id });
     expect(friend.res.status).toBe(200);
-    // Accepted once: it joins them, and the link proves nothing afterwards.
+    const [row] = await t.db.select().from(schema.invites).where(eq(schema.invites.id, invited.id));
+    expect(row!.status).toBe('pending');
+    // Accepted once, by its address: it joins them, and the link proves nothing afterwards.
     const accept = await t.app.request(`/api/v1/invitations/${invited.id}/accept`, {
       method: 'POST',
       headers: { origin: ORIGIN, cookie: friend.cookie! },

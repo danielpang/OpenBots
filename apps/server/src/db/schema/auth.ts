@@ -15,6 +15,12 @@ export const users = pgTable('users', {
   image: text('image'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
+  /**
+   * When the managed service let this account past its waitlist (ee/server
+   * waitlist); null while it has not. Once set it stays. Accounts made before
+   * the waitlist were let in by its migration. Unused on a self-hosted install.
+   */
+  admittedAt: timestamptz('admitted_at'),
 });
 
 export const sessions = pgTable('sessions', {

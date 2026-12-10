@@ -464,7 +464,6 @@ describe('a GitHub sign-up from an invite link', () => {
     t = await createTestApp(
       {
         OPENBOTS_DEPLOYMENT: 'managed',
-        OPENBOTS_SIGNUP_MODE: 'invite',
         GITHUB_CLIENT_ID: 'gh-id',
         GITHUB_CLIENT_SECRET: 'gh-secret',
       },
@@ -482,7 +481,8 @@ describe('a GitHub sign-up from an invite link', () => {
       }
       if (url === 'https://api.github.com/user') {
         return Response.json({
-          id: 4242,
+          // One GitHub account per address.
+          id: 4242 + [...github.email].reduce((n, ch) => n + ch.charCodeAt(0), 0),
           login: 'gina',
           name: 'Gina',
           email: github.email,
@@ -564,6 +564,8 @@ describe('a GitHub sign-up from an invite link', () => {
     expect(members.map((m) => [m.workspaceId, m.role])).toEqual([[workspaceId, 'member']]);
     const [row] = await t.db.select().from(schema.invites).where(eq(schema.invites.id, id));
     expect(row!.status).toBe('accepted');
+    // Joined through a teammate's invitation: let past the waitlist at once.
+    expect(user!.admittedAt).toBeInstanceOf(Date);
     // The session works there now.
     const me = await t.app.request('/api/v1/me', { headers: { cookie: sessionOf(done)! } });
     expect(await me.json()).toMatchObject({ workspace: { id: workspaceId } });
@@ -573,38 +575,40 @@ describe('a GitHub sign-up from an invite link', () => {
     ).toBe(true);
   });
 
-  it('refuses a sign-up whose provider address is another, unverified, or has no invite', async () => {
+  it('makes the account but joins nothing when the address is another, unverified, or has no invite', async () => {
+    // Sign-up is open; only the invitation is held to its address.
     const id = await invite('hal@example.com');
     const cookie = await inviteCookieFor(id);
-    for (const account of [
-      { email: 'mallory@example.com', verified: true },
-      { email: 'hal@example.com', verified: false },
-    ]) {
+    const tries = [
+      { account: { email: 'mallory@example.com', verified: true }, cookie },
+      { account: { email: 'hal@example.com', verified: false }, cookie },
+      { account: { email: 'ivy@example.com', verified: true }, cookie: undefined },
+    ];
+    for (const { account, cookie: carried } of tries) {
       github = account;
-      await githubSignUp(cookie);
-      const users = await t.db
+      await githubSignUp(carried);
+      const [user] = await t.db
         .select()
         .from(schema.users)
         .where(eq(schema.users.email, account.email));
-      expect(users, account.email).toEqual([]);
+      expect(user, account.email).toBeDefined();
+      const members = await t.db
+        .select()
+        .from(schema.workspaceMembers)
+        .where(eq(schema.workspaceMembers.userId, user!.id));
+      expect(members, account.email).toEqual([]);
     }
-    github = { email: 'hal@example.com', verified: true };
-    await githubSignUp();
-    expect(
-      await t.db.select().from(schema.users).where(eq(schema.users.email, 'hal@example.com')),
-    ).toEqual([]);
     const [row] = await t.db.select().from(schema.invites).where(eq(schema.invites.id, id));
     expect(row!.status).toBe('pending');
   });
 
-  it('counts only sign-ups that pass the policy against the address', async () => {
-    for (let i = 0; i < SENDS_PER_HOUR + 2; i++) {
-      const refused = await startSignUp(t, 'outsider@example.com');
-      expect(refused.res.status).toBe(400);
-      expect(await refused.res.json()).toMatchObject({ code: 'INVITE_REQUIRED' });
+  it('lets anyone start an email sign-up, each counted against the address', async () => {
+    for (let i = 0; i < SENDS_PER_HOUR; i++) {
+      expect((await startSignUp(t, 'outsider@example.com')).res.status).toBe(200);
     }
-    const id = await invite('outsider@example.com');
-    expect((await startSignUp(t, 'outsider@example.com', id)).res.status).toBe(200);
+    const over = await startSignUp(t, 'outsider@example.com');
+    expect(over.res.status).toBe(429);
+    expect(await over.res.json()).toMatchObject({ code: 'TOO_MANY_CODES' });
   });
 
   it('signs its cookie and keeps it for 10 minutes', () => {

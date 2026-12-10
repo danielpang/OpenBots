@@ -209,9 +209,9 @@ some of them. `APPLE_APP_BUNDLE_ID` adds native Sign in with Apple in the iOS ap
 other four.
 
 A self-hosted install still has one account: whichever provider makes the first account, it is the
-owner, and every later sign-up is refused. On the managed service, `OPENBOTS_SIGNUP_MODE` decides
-who may make an account, for every provider alike: with `invite`, only the very first account and
-someone who brings an invitation for that address.
+owner, and every later sign-up is refused. On the managed service anyone may make an account, with
+every provider alike, and its waitlist can hold new accounts back from setting up Bots
+([Waitlist](#waitlist-managed-service)). `OPENBOTS_SIGNUP_MODE` is not read.
 
 #### Setting up Sign in with Apple (managed service)
 
@@ -239,8 +239,20 @@ The server makes the client secret Apple asks for from the key itself, and makes
 it ends, so nothing needs renewing by hand. It checks an ID token from the iOS app against Apple's
 published keys, its issuer, the Services ID or the bundle ID, an age of an hour at most and the
 nonce the app made. A person who hides their email from Apple signs in with an address under
-`privaterelay.appleid.com`, which does not match an invitation sent to their real address, so on
-an invite-only service they sign up with email, GitHub or Google and can add Apple later.
+`privaterelay.appleid.com`, which does not match an invitation sent to their real address: to
+join an organization through an invitation they sign in with an account under the invited address.
+
+### Waitlist (managed service)
+
+Anyone can sign up for the managed service. While a PostHog feature flag is on for a person, they
+are on the waitlist: they can sign in and see that they are waiting, but the server refuses them
+everything that sets up Bots (403 `WAITLISTED`), and `/api/v1/me` says `waitlisted`. Someone who
+joins an organization through a teammate's invitation is never held. Set
+`OPENBOTS_WAITLIST_POSTHOG_KEY` (the project API key), and optionally
+`OPENBOTS_WAITLIST_POSTHOG_HOST` (default `https://us.i.posthog.com`) and `OPENBOTS_WAITLIST_FLAG`
+(default `cloud-waitlist`). Without the key nobody is held. Only the person's OpenBots user id is
+sent to PostHog. `openbots waitlist admit <user id or email>` lets one person in directly. The
+[ee README](../ee/README.md#waitlist) says how to make the flag and how each answer is kept.
 
 ### App sign-in (managed service)
 

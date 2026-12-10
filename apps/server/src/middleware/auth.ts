@@ -32,7 +32,7 @@ import { ensureWorkspace, isOrgAdmin, type Role } from '../workspace.js';
 // reach, whatever a query forgets to filter.
 
 export const requireAccount = createMiddleware<AppEnv>(async (c, next) => {
-  const account = await authenticateAccount(c.var.deps, c.req.raw.headers);
+  const account = await authenticateAccount(c.var.deps, c.req.raw.headers, requestOf(c));
   c.set('account', account);
   const workspaceId = account.membership?.workspaceId;
   await (workspaceId ? inWorkspace(workspaceId, next) : next());
@@ -110,18 +110,27 @@ export function apiKeyFrom(headers: Headers): string | undefined {
 }
 
 function authenticate(c: Context<AppEnv>): Promise<CurrentUser> {
-  return authenticateHeaders(c.var.deps, c.req.raw.headers);
+  return authenticateHeaders(c.var.deps, c.req.raw.headers, requestOf(c));
 }
 
-type AuthDeps = Pick<AppDeps, 'auth' | 'db' | 'config' | 'extensions'>;
+/** The method and path a waitlist may let a held account through on. */
+type RequestLine = { method: string; path: string };
+
+const requestOf = (c: Context<AppEnv>): RequestLine => ({ method: c.req.method, path: c.req.path });
+
+type AuthDeps = Pick<AppDeps, 'auth' | 'db' | 'config' | 'extensions' | 'logger' | 'infra'>;
 
 /**
  * The caller behind a set of request headers, as a member of the active
  * organization. Throws 401 or 403. Used by the middleware above and the WS
- * upgrade.
+ * upgrade, which passes no request: a held account's socket is refused.
  */
-export async function authenticateHeaders(deps: AuthDeps, headers: Headers): Promise<CurrentUser> {
-  return currentUserOf(deps, await authenticateAccount(deps, headers));
+export async function authenticateHeaders(
+  deps: AuthDeps,
+  headers: Headers,
+  request?: RequestLine,
+): Promise<CurrentUser> {
+  return currentUserOf(deps, await authenticateAccount(deps, headers, request));
 }
 
 /** The member a signed-in account is in its active organization; throws 403 otherwise. */
@@ -139,7 +148,11 @@ export function currentUserOf(deps: Pick<AppDeps, 'config'>, account: Account): 
 }
 
 /** The signed-in account behind the headers, and its active membership if any. Throws 401. */
-export async function authenticateAccount(deps: AuthDeps, headers: Headers): Promise<Account> {
+export async function authenticateAccount(
+  deps: AuthDeps,
+  headers: Headers,
+  request?: RequestLine,
+): Promise<Account> {
   const { auth, db, config } = deps;
   const key = apiKeyFrom(headers);
 
@@ -181,6 +194,19 @@ export async function authenticateAccount(deps: AuthDeps, headers: Headers): Pro
   if (!user) throw unauthorized();
   // The managed build verifies email: an account that has not done it uses nothing yet.
   if (deps.extensions?.requireVerifiedEmail && !user.emailVerified) throw emailNotVerified();
+  // The managed build's waitlist, before anything about organizations: a
+  // held account reaches only what it allows, whatever its credential.
+  const waitlist = deps.extensions?.waitlist;
+  let waitlisted: boolean | undefined;
+  if (waitlist) {
+    waitlisted = await waitlist.holds(user.id, {
+      db,
+      config,
+      logger: deps.logger,
+      infra: deps.infra,
+    });
+    if (waitlisted && !(request && waitlist.allows(request))) throw onWaitlist();
+  }
   if (config.deployment === 'self_hosted') organizationId = (await implicitId(db)) ?? null;
   const membership = organizationId ? await membershipOf(db, user.id, organizationId) : null;
   // A paired device's key: when it was last seen (services/devices.ts).
@@ -207,6 +233,7 @@ export async function authenticateAccount(deps: AuthDeps, headers: Headers): Pro
     sessionId,
     apiKeyId,
     membership,
+    ...(waitlisted !== undefined ? { waitlisted } : {}),
   };
 }
 
@@ -247,6 +274,13 @@ async function implicitId(db: Db): Promise<string> {
 
 export const emailNotVerified = () =>
   new DomainError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email first. We sent you a link.');
+
+export const onWaitlist = () =>
+  new DomainError(
+    403,
+    'WAITLISTED',
+    'You are on the waitlist. We will let you in as soon as we can, and you can sign in then.',
+  );
 
 export const notOwner = () =>
   new DomainError(403, 'NOT_OWNER', 'This OpenBots server has one account, its owner.');
