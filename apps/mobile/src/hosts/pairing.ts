@@ -104,9 +104,10 @@ export async function pairHost(
 }
 
 /**
- * Spends a one-time code at `POST /api/v1/devices/pair` for this device's own
- * API key: a QR pairing's, or an OpenBots Cloud sign-in's from the browser,
- * which also needs the PKCE verifier (`codeVerifier`).
+ * Spends a one-time code for this device's own API key: a QR pairing's at
+ * `POST /api/v1/devices/pair`, or, with the PKCE verifier (`codeVerifier`),
+ * an OpenBots Cloud sign-in's from the browser at the managed server's
+ * `POST /api/v1/app-sign-in/pair`.
  */
 export async function pairWithCode(
   host: SavedHost,
@@ -125,19 +126,27 @@ export async function pairWithCode(
   };
   const transport = await connectHost(host, secrets, { ...options, pairing: true });
   try {
-    const response = await transport.fetch('/api/v1/devices/pair', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        code,
-        name: options.deviceName.trim(),
-        platform: 'ios',
-        publicKey: base64urlEncode(device.publicKey),
-        pushKey: secrets.pushKey,
-        ...(options.ownerName?.trim() ? { ownerName: options.ownerName.trim() } : {}),
-        ...(options.codeVerifier ? { codeVerifier: options.codeVerifier } : {}),
-      }),
-    });
+    const fields = {
+      code,
+      name: options.deviceName.trim(),
+      platform: 'ios',
+      publicKey: base64urlEncode(device.publicKey),
+      pushKey: secrets.pushKey,
+    };
+    const response = options.codeVerifier
+      ? await transport.fetch('/api/v1/app-sign-in/pair', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...fields, codeVerifier: options.codeVerifier }),
+        })
+      : await transport.fetch('/api/v1/devices/pair', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            ...fields,
+            ...(options.ownerName?.trim() ? { ownerName: options.ownerName.trim() } : {}),
+          }),
+        });
     const result = (await response.json()) as {
       key?: string;
       device?: { id: string };

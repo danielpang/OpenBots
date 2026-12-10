@@ -78,7 +78,7 @@ export function fakeBridge(
         cloudUrl: options.cloudUrl ?? null,
         chosen: options.chosen ?? false,
       })),
-      cloud: vi.fn(async () => undefined),
+      cloud: vi.fn(async (): Promise<'browser' | 'window'> => 'browser'),
       check: vi.fn(),
       server: vi.fn(async (_url: string) => undefined),
       local: vi.fn(async () => undefined),

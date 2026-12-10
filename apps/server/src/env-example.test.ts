@@ -37,6 +37,11 @@ const MANAGED_VARS = [
   'STRIPE_PRICE_OVERAGE',
   'STRIPE_METER_EVENT',
   'OPENBOTS_BILLING',
+  'APPLE_CLIENT_ID',
+  'APPLE_TEAM_ID',
+  'APPLE_KEY_ID',
+  'APPLE_PRIVATE_KEY',
+  'APPLE_APP_BUNDLE_ID',
 ];
 
 describe('.env.example', () => {

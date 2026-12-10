@@ -5,7 +5,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CONFIG_ENV_VARS } from './config.js';
-import { SECRET_ENV_VARS, resolveSecretFiles, secretFromEnv } from './env-files.js';
+import {
+  MANAGED_SECRET_ENV_VARS,
+  SECRET_ENV_VARS,
+  resolveSecretFiles,
+  secretFromEnv,
+} from './env-files.js';
 
 const ENTRYPOINT = new URL('../../../docker/entrypoint.sh', import.meta.url);
 
@@ -17,7 +22,10 @@ describe('secret files (S-1)', () => {
   it('matches the list docker/entrypoint.sh moves into files', () => {
     const script = readFileSync(ENTRYPOINT, 'utf8');
     const line = /^SECRET_VARS="([^"]*)"$/m.exec(script)?.[1];
-    expect(line?.split(/\s+/).filter(Boolean)).toEqual([...SECRET_ENV_VARS]);
+    expect(line?.split(/\s+/).filter(Boolean)).toEqual([
+      ...SECRET_ENV_VARS,
+      ...MANAGED_SECRET_ENV_VARS,
+    ]);
   });
 
   it('reads one secret from NAME or NAME_FILE, ignoring the others', () => {

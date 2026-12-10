@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { PASSWORD, signUp } from './auth.js';
 
-// The iOS or Mac app signing in through the browser (server:
-// services/app-sign-in.ts; web: routes/app-sign-in.tsx). The app opens
+// The iOS or Mac app signing in through the browser, on the managed build
+// only (ee/server app-sign-in/; ee/web app-sign-in/). The app opens
 // /app-sign-in with its PKCE challenge; signed out, the person signs in first
 // and comes back to it; once they confirm, the browser is sent back into the
 // app with a one-time code, which only the app's verifier turns into a
@@ -11,6 +11,14 @@ import { PASSWORD, signUp } from './auth.js';
 // reads the code from the page's own request and trades it as the Mac app does.
 
 test.skip(!process.env.E2E, 'set E2E=1 to run against the dev server');
+
+/** Whether the server offers app sign-in (`appSignIn` in its capabilities). */
+async function offered(page: Page) {
+  const capabilities = (await (await page.request.get('/api/v1/capabilities')).json()) as {
+    appSignIn?: boolean;
+  };
+  return capabilities.appSignIn === true;
+}
 
 const stamp = Date.now();
 const EMAIL = `app-${stamp}@example.com`;
@@ -24,6 +32,7 @@ test('signs the Mac app in from the browser, after signing in there first', asyn
   browser,
   page,
 }) => {
+  test.skip(!(await offered(page)), 'needs the managed server');
   test.setTimeout(90_000);
   await signUp(page, 'App Person', EMAIL);
 
@@ -81,6 +90,14 @@ test('signs the Mac app in from the browser, after signing in there first', asyn
 });
 
 test('an incomplete link asks to start again from the app', async ({ page }) => {
+  test.skip(!(await offered(page)), 'needs the managed server');
   await page.goto('/app-sign-in?platform=desktop');
   await expect(page.getByRole('heading', { name: 'Open the app again' })).toBeVisible();
+});
+
+test('a server without app sign-in has no such page', async ({ page }) => {
+  test.skip(await offered(page), 'the managed server has the page');
+  await page.goto('/app-sign-in?platform=desktop');
+  await expect(page.getByText('Not Found')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sign in to the app' })).toHaveCount(0);
 });

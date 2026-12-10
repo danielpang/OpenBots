@@ -1,4 +1,5 @@
 import type { components } from '@openbots/api-client';
+import type { QueryClient } from '@tanstack/react-query';
 import type { ComponentType } from 'react';
 
 // Extension points for the managed web app (plan 21.5). The core never
@@ -31,6 +32,16 @@ export interface SettingsTab {
   Component: ComponentType;
 }
 
+/** A page the managed build fills at a path the core reserves for it. */
+export interface ExtensionPage {
+  /**
+   * Before the page renders, with the path's search: what the page shows,
+   * passed to it as `loaded`. It may throw a router redirect.
+   */
+  load(input: { queryClient: QueryClient; search: Record<string, unknown> }): Promise<unknown>;
+  Component: ComponentType<{ loaded: unknown }>;
+}
+
 export interface WebExtensions {
   /** At the top of the sidebar, above New (the organization switcher). */
   SidebarHeader?: ComponentType;
@@ -48,6 +59,18 @@ export interface WebExtensions {
    * so the account the provider creates may join it (plan 21.6).
    */
   beforeSocialSignIn?(invite: string): Promise<void>;
+  /**
+   * `/app-sign-in`: the managed build's page that signs the iOS or Mac app
+   * in through this browser. Without it the path is not found, as any
+   * unknown one.
+   */
+  appSignIn?: ExtensionPage;
+  /**
+   * Asked once someone signed in with an active organization reaches the
+   * app: a path a request made before they signed in waits at (the managed
+   * build's app sign-in), or null. Asking takes the request.
+   */
+  resumeAfterSignIn?(): string | null;
 }
 
 let extensions: WebExtensions = {};

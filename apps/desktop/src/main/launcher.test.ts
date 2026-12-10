@@ -157,7 +157,8 @@ describe('Sign in to an OpenBots account', () => {
 
 describe('Sign in to OpenBots Cloud in the browser', () => {
   const token = { name: '__Secure-better-auth.session_token', value: 'sealed.value' };
-  const cloudSignIn = (finish: CloudSignIn['finish'] = async () => token) => ({
+  const cloudSignIn = (finish: CloudSignIn['finish'] = async () => token, offered = true) => ({
+    available: vi.fn<CloudSignIn['available']>(async () => offered),
     start: vi.fn<CloudSignIn['start']>(async () => undefined),
     finish: vi.fn<CloudSignIn['finish']>(finish),
   });
@@ -165,11 +166,23 @@ describe('Sign in to OpenBots Cloud in the browser', () => {
   it('opens the browser and chooses nothing until it comes back', async () => {
     const browser = cloudSignIn();
     const { launcher, window, stored, saved } = setup({ cloudUrl: CLOUD, cloudSignIn: browser });
-    await launcher.connectCloud();
+    await expect(launcher.connectCloud()).resolves.toBe('browser');
     expect(browser.start).toHaveBeenCalled();
     expect(window.openServer).not.toHaveBeenCalled();
     expect(stored()).toBeNull();
     expect(saved.size).toBe(0);
+  });
+
+  it('signs in in the window, as before, when the server does not offer it', async () => {
+    const browser = cloudSignIn(undefined, false);
+    const { launcher, window, stored } = setup({ cloudUrl: CLOUD, cloudSignIn: browser });
+    await expect(launcher.connectCloud()).resolves.toBe('window');
+    expect(browser.start).not.toHaveBeenCalled();
+    expect(window.openServer).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'cloud', url: CLOUD }),
+      '/sign-in',
+    );
+    expect(stored()).toEqual({ activeId: 'cloud', chosen: true, profiles: [] });
   });
 
   it('keeps the session from the answer and opens the account', async () => {

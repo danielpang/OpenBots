@@ -32,7 +32,7 @@ function setup(trusted = true, serverPage = false) {
     removeProfile: vi.fn(async () => ({ activeId: 'local', profiles: [], chosen: true })),
     openProfile: vi.fn(async () => undefined),
     connectOptions: vi.fn(async () => ({ cloudUrl: null, chosen: false })),
-    connectCloud: vi.fn(async () => undefined),
+    connectCloud: vi.fn(async () => 'window' as const),
     checkServer: vi.fn(async (url) => ({ url, setupRequired: false, warning: null })),
     connectServer: vi.fn(async () => undefined),
     connectLocal: vi.fn(async () => undefined),

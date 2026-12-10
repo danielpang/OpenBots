@@ -3,9 +3,10 @@ import {
   PENDING_MS,
   appRedirect,
   readAppSignIn,
+  resumeAppSignIn,
   savePendingAppSignIn,
   takePendingAppSignIn,
-} from './app-sign-in.js';
+} from './request.js';
 
 const challenge = 'a'.repeat(43);
 const state = 'state-from-the-app-1234';
@@ -54,6 +55,21 @@ describe('app sign-in requests', () => {
     savePendingAppSignIn(request, 1_000, store);
     expect(takePendingAppSignIn(1_000 + PENDING_MS + 1, store)).toBeNull();
     expect(store.items.size).toBe(0);
+  });
+
+  it('goes on at /app-sign-in once its person signed in', () => {
+    const store = memoryStorage();
+    expect(resumeAppSignIn(0, store)).toBeNull();
+    savePendingAppSignIn({ platform: 'ios', challenge, state }, 1_000, store);
+    const path = resumeAppSignIn(2_000, store)!;
+    const url = new URL(path, 'https://openbots.test');
+    expect(url.pathname).toBe('/app-sign-in');
+    expect(readAppSignIn(Object.fromEntries(url.searchParams))).toEqual({
+      platform: 'ios',
+      challenge,
+      state,
+    });
+    expect(resumeAppSignIn(3_000, store)).toBeNull();
   });
 
   it('ignores what it cannot read', () => {

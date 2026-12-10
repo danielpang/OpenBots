@@ -5,6 +5,7 @@ import { connectHost, CredentialRejectedError } from '../transport';
 import {
   CLOUD_CALLBACK,
   CloudSignInCancelled,
+  cloudCapabilities,
   cloudHost,
   readCallback,
   signInToCloud,
@@ -32,7 +33,7 @@ function server(pairStatus = 200) {
         req.method === 'POST' ? ((await req.json()) as Record<string, unknown>) : undefined;
       calls.push({ url: req.url, method: req.method, body });
       if (req.url.endsWith('/healthz')) return Response.json({ ok: true });
-      if (req.url.endsWith('/api/v1/devices/pair'))
+      if (req.url.endsWith('/api/v1/devices/pair') || req.url.endsWith('/api/v1/app-sign-in/pair'))
         return pairStatus === 200
           ? Response.json({
               key: 'obk_device',
@@ -90,8 +91,10 @@ describe('signing in to OpenBots Cloud in the browser', () => {
     expect(sent.origin + sent.pathname).toBe(`${CLOUD}/app-sign-in`);
     expect(sent.searchParams.get('platform')).toBe('ios');
 
-    const pair = calls.find((call) => call.url.endsWith('/api/v1/devices/pair'))!;
+    // At the managed server's own route: the core's QR pairing takes no verifier.
+    const pair = calls.find((call) => call.url.endsWith('/api/v1/app-sign-in/pair'))!;
     expect(pair.body).toMatchObject({ code: 'one-time', platform: 'ios', name: "Ada's iPhone" });
+    expect(calls.some((call) => call.url.endsWith('/api/v1/devices/pair'))).toBe(false);
     expect(await sha256Base64url(String(pair.body!.codeVerifier))).toBe(
       sent.searchParams.get('challenge'),
     );
@@ -137,6 +140,29 @@ describe('signing in to OpenBots Cloud in the browser', () => {
   });
 });
 
+describe('what OpenBots Cloud offers', () => {
+  const answering = (answer: () => Response) =>
+    vi.fn<typeof globalThis.fetch>(async () => answer()) as unknown as typeof fetch;
+
+  it('reads app sign-in and native Apple from the capabilities', async () => {
+    const fetch = answering(() => Response.json({ appSignIn: true, nativeAppleSignIn: true }));
+    await expect(cloudCapabilities(CLOUD, fetch)).resolves.toEqual({ browser: true, apple: true });
+    expect(vi.mocked(fetch).mock.calls[0]![0]).toBe(`${CLOUD}/api/v1/capabilities`);
+  });
+
+  it('offers neither on a server that does not say, or does not answer', async () => {
+    const none = { browser: false, apple: false };
+    const selfHosted = answering(() => Response.json({ oauth: { github: true, google: false } }));
+    await expect(cloudCapabilities(CLOUD, selfHosted)).resolves.toEqual(none);
+    const down = answering(() => new Response('', { status: 503 }));
+    await expect(cloudCapabilities(CLOUD, down)).resolves.toEqual(none);
+    const offline = vi.fn<typeof globalThis.fetch>(async () => {
+      throw new TypeError('Network request failed');
+    }) as unknown as typeof fetch;
+    await expect(cloudCapabilities(CLOUD, offline)).resolves.toEqual(none);
+  });
+});
+
 describe('native Sign in with Apple', () => {
   it("asks Apple for the hashed nonce, signs in with Apple's token and the nonce, pairs, then signs the session out", async () => {
     const { fetch, calls } = server();
@@ -158,6 +184,9 @@ describe('native Sign in with Apple', () => {
     expect(idToken.token).toBe('apple.id.token');
     expect(await sha256Hex(idToken.nonce)).toBe(askedNonce);
     expect(calls.at(-1)?.url).toBe(`${CLOUD}/api/auth/sign-out`);
+    // A QR code pairing, at the core's route, with no verifier.
+    const pair = calls.find((call) => call.url.endsWith('/api/v1/devices/pair'))!;
+    expect(pair.body).not.toHaveProperty('codeVerifier');
     expect(result.host).toMatchObject({ ...cloudHost(CLOUD), deviceId: 'device-1' });
     expect(JSON.stringify(result)).not.toContain('apple.id.token');
   });

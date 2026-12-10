@@ -10,7 +10,6 @@ import {
   deviceKeyRule,
   isDeviceKey,
   touchDevice,
-  touchSessionDevice,
 } from '../services/devices.js';
 import { ensureWorkspace, isOrgAdmin, type Role } from '../workspace.js';
 
@@ -188,12 +187,14 @@ export async function authenticateAccount(deps: AuthDeps, headers: Headers): Pro
   if (apiKeyId && organizationId) {
     await touchDevice(db, { workspaceId: organizationId, apiKeyId }).catch(() => undefined);
   }
-  // A Mac signed in through the browser: its session is its device's. On the
-  // managed service only, so a self-hosted install's requests do what they did.
-  // The device stays in the organization it was made in, whichever one the
-  // session works in now.
-  if (sessionId && deps.config.deployment === 'managed') {
-    await touchSessionDevice(db, { sessionId, userId: user.id }).catch(() => undefined);
+  // A session's use, for the managed build (a Mac signed in through the
+  // browser holds one as its device's credential, ee/server).
+  const sessionUsed = deps.extensions?.sessionUsed;
+  if (sessionId && sessionUsed) {
+    const session = { id: sessionId, userId: user.id };
+    await Promise.resolve()
+      .then(() => sessionUsed(session, db))
+      .catch(() => undefined);
   }
   return {
     id: user.id,

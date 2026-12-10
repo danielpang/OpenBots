@@ -2,9 +2,10 @@ import { createHash, createPrivateKey, sign, timingSafeEqual, type KeyObject } f
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { AppleSignInConfig } from './config.js';
 
-// Sign in with Apple (U1), off until the operator sets APPLE_CLIENT_ID,
-// APPLE_TEAM_ID, APPLE_KEY_ID and APPLE_PRIVATE_KEY (config.ts). Generic: a
-// self-hosted install can turn it on too, as with GitHub and Google.
+// Sign in with Apple (U1) on the managed service, off until the operator sets
+// APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID and APPLE_PRIVATE_KEY
+// (config.ts). The core has GitHub and Google; this provider is the managed
+// build's, added through `ServerExtensions.socialProviders` (index.ts).
 //
 // The web sign-in is better-auth's own `apple` provider. Two things it
 // leaves to us:

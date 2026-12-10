@@ -841,14 +841,19 @@ async function createMainWindow(profile: ServerProfile): Promise<BrowserWindow> 
     if (path != null && isSignInPath(path)) {
       void showStartPage(window, current, new NotPairedError(current.name).message);
     }
-    // OpenBots Cloud signs in in the browser, never in this window: its sign-in
-    // page means the session ended (signed out, revoked from Devices, expired).
+    // Where OpenBots Cloud signs in in the browser (it says so in its
+    // capabilities), never in this window: its sign-in page means the session
+    // ended (signed out, revoked from Devices, expired). A server that does
+    // not offer it signs in right here, as before.
     const cloudPath =
       current.kind === 'cloud' && CLOUD_SIGN_IN ? serverPath(url, current.url) : null;
-    if (cloudPath != null && isSignInPath(cloudPath)) {
-      void tokens.clear(current.id);
-      if (activeProfile?.id === current.id) disconnect();
-      void showWelcome(undefined, SIGNED_OUT_OF_CLOUD);
+    if (CLOUD_SIGN_IN && cloudPath != null && isSignInPath(cloudPath)) {
+      void CLOUD_SIGN_IN.available().then(async (offered) => {
+        if (!offered) return;
+        await tokens.clear(current.id);
+        if (activeProfile?.id === current.id) disconnect();
+        await showWelcome(undefined, SIGNED_OUT_OF_CLOUD);
+      });
     }
   };
   contents.on('did-navigate', (_event, url) => relogin(url));

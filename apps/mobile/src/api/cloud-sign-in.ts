@@ -4,13 +4,14 @@ import type { HostSecrets, SavedHost } from '../hosts/types';
 import { normalizeServerUrl } from '../transport';
 import { sessionAndPair } from './sign-in';
 
-// Signing in to OpenBots Cloud (the server's services/app-sign-in.ts) with no
-// QR code. The app opens the hosted sign-in in an authentication session
+// Signing in to OpenBots Cloud (the managed server's app sign-in, ee/server)
+// with no QR code. Only a server that says `appSignIn` in its capabilities
+// offers it (`cloudCapabilities`). The app opens the hosted sign-in in an authentication session
 // (ASWebAuthenticationSession), where the person signs in or up as the
 // hosted service allows (email, Google, GitHub, Apple) and confirms. The
 // session ends at `openbots://app-sign-in#code=...&state=...`, which only
 // this session receives. The app checks the state is its own and trades the
-// code, with the PKCE verifier only it holds, at `POST /api/v1/devices/pair`
+// code, with the PKCE verifier only it holds, at `POST /api/v1/app-sign-in/pair`
 // for its own device key, revocable from Devices on the web. Native Sign in
 // with Apple, when the server and this build both allow it, signs in with
 // Apple's ID token instead and pairs the same way.
@@ -51,6 +52,38 @@ export function readCallback(url: string, state: string): string {
   if (!code || !/^[A-Za-z0-9_-]{1,256}$/.test(code))
     throw new Error('OpenBots Cloud answered in a way this app does not know.');
   return code;
+}
+
+/** What OpenBots Cloud offers this app, from its capabilities. */
+export interface CloudOffer {
+  /** Sign-in in the browser (`appSignIn`). */
+  browser: boolean;
+  /** Native Sign in with Apple (`nativeAppleSignIn`). */
+  apple: boolean;
+}
+
+/**
+ * Asks the server's capabilities what it offers. A server that does not say
+ * (self-hosted, older, offline) offers neither, and the app shows neither.
+ */
+export async function cloudCapabilities(
+  cloudUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<CloudOffer> {
+  try {
+    const res = await fetchImpl(new URL('/api/v1/capabilities', cloudUrl).toString());
+    if (!res.ok) return { browser: false, apple: false };
+    const capabilities = (await res.json()) as {
+      appSignIn?: unknown;
+      nativeAppleSignIn?: unknown;
+    };
+    return {
+      browser: capabilities.appSignIn === true,
+      apple: capabilities.nativeAppleSignIn === true,
+    };
+  } catch {
+    return { browser: false, apple: false };
+  }
 }
 
 export interface CloudSignInOptions {

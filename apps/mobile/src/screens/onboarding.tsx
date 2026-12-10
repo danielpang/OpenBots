@@ -6,7 +6,7 @@ import Constants from 'expo-constants';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { APPLE_SIGN_IN_BUILD, CLOUD_URL, useMobile } from '../api/provider';
-import { CloudSignInCancelled } from '../api/cloud-sign-in';
+import { CloudSignInCancelled, cloudCapabilities, type CloudOffer } from '../api/cloud-sign-in';
 import { parsePairingLink } from '../hosts/pairing';
 import { parseConnectionQr } from '../hosts/connection-qr';
 import { Button, Card, Empty, ErrorNote, Field, Icon, Label, Page } from '../components/ui';
@@ -15,40 +15,40 @@ const cloudUrl =
   typeof Constants.expoConfig?.extra?.cloudUrl === 'string'
     ? Constants.expoConfig.extra.cloudUrl
     : undefined;
+const NOTHING: CloudOffer = { browser: false, apple: false };
+
 /**
- * Whether to offer native Sign in with Apple: this build has the entitlement,
- * the device can, and OpenBots Cloud says it is configured. Anything else
- * (offline, an older server) leaves the button out; the browser sign-in
- * still offers Apple when the server has it.
+ * What OpenBots Cloud offers here, from its capabilities: sign-in in the
+ * browser, and native Sign in with Apple where this build has the
+ * entitlement and the device can. A server that does not say (self-hosted,
+ * older, offline) offers neither, and the card stays hidden.
  */
-export function useNativeApple(cloudUrl: string | null, fetchImpl: typeof fetch = fetch) {
-  const [available, setAvailable] = useState(false);
+export function useCloudOffer(cloudUrl: string | null | undefined): CloudOffer {
+  const [offer, setOffer] = useState<CloudOffer>(NOTHING);
   useEffect(() => {
-    if (!cloudUrl || !APPLE_SIGN_IN_BUILD) return;
+    if (!cloudUrl) return;
     let disposed = false;
     void (async () => {
-      try {
-        if (!(await AppleAuthentication.isAvailableAsync())) return;
-        const res = await fetchImpl(new URL('/api/v1/capabilities', cloudUrl).toString());
-        const capabilities = (await res.json()) as { nativeAppleSignIn?: boolean };
-        if (!disposed) setAvailable(res.ok && capabilities.nativeAppleSignIn === true);
-      } catch {
-        // No button.
+      const server = await cloudCapabilities(cloudUrl);
+      let apple = false;
+      if (server.apple && APPLE_SIGN_IN_BUILD) {
+        apple = await AppleAuthentication.isAvailableAsync().catch(() => false);
       }
+      if (!disposed) setOffer({ browser: server.browser, apple });
     })();
     return () => {
       disposed = true;
     };
   }, [cloudUrl]);
-  return available;
+  return offer;
 }
 
 export function CloudSignInCard() {
   const mobile = useMobile();
-  const apple = useNativeApple(CLOUD_URL);
+  const offer = useCloudOffer(CLOUD_URL);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  if (!CLOUD_URL) return null;
+  if (!CLOUD_URL || (!offer.browser && !offer.apple)) return null;
   async function run(signIn: () => Promise<void>) {
     setBusy(true);
     setError(null);
@@ -67,17 +67,20 @@ export function CloudSignInCard() {
         OpenBots Cloud
       </Label>
       <Label muted>
-        Sign in or create your account in the browser. This device gets its own key, which you can
-        revoke from Devices on the web.
+        {offer.browser
+          ? 'Sign in or create your account in the browser. This device gets its own key, which you can revoke from Devices on the web.'
+          : 'Sign in with Apple. This device gets its own key, which you can revoke from Devices on the web.'}
       </Label>
       <ErrorNote error={error} />
-      <Button
-        title="Sign in to OpenBots Cloud"
-        icon="cloud-outline"
-        loading={busy}
-        onPress={() => void run(() => mobile.signInToCloud())}
-      />
-      {apple ? (
+      {offer.browser ? (
+        <Button
+          title="Sign in to OpenBots Cloud"
+          icon="cloud-outline"
+          loading={busy}
+          onPress={() => void run(() => mobile.signInToCloud())}
+        />
+      ) : null}
+      {offer.apple ? (
         <AppleAuthentication.AppleAuthenticationButton
           buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
           buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}

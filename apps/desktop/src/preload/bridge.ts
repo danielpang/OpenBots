@@ -54,8 +54,8 @@ export interface WebBridge {
 export interface AppBridge extends WebBridge {
   connect: {
     options(): Promise<ConnectOptions>;
-    /** Opens the hosted server's sign-in. */
-    cloud(): Promise<void>;
+    /** Opens the hosted server's sign-in; says whether in the browser or the window. */
+    cloud(): Promise<'browser' | 'window'>;
     /** Checks an address is an OpenBots server, without saving it. */
     check(url: string): Promise<ServerCheckResult>;
     /** Checks, saves and opens a self-hosted server: its setup, or sign-in. */
@@ -143,7 +143,7 @@ export function createAppBridge(ipcRenderer: IpcRendererLike, platform: Platform
     },
     connect: {
       options: () => invoke<ConnectOptions>(DESKTOP_CHANNELS.connectOptions),
-      cloud: () => invoke<void>(DESKTOP_CHANNELS.connectCloud),
+      cloud: () => invoke<'browser' | 'window'>(DESKTOP_CHANNELS.connectCloud),
       check: (url) => invoke<ServerCheckResult>(DESKTOP_CHANNELS.connectCheck, url),
       server: (url) => invoke<void>(DESKTOP_CHANNELS.connectServer, url),
       local: () => invoke<void>(DESKTOP_CHANNELS.connectLocal),

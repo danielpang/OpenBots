@@ -77,6 +77,15 @@ describe('the welcome screen', () => {
     expect(text()).toContain('Finish signing in in your browser.');
   });
 
+  it('waits for no browser when the server signs in in the window', async () => {
+    const bridge = fakeBridge({ cloudUrl: 'https://app.openbots.example' });
+    bridge.connect.cloud.mockResolvedValueOnce('window');
+    await show(bridge, 'welcome=1');
+    await click('#cloud-go');
+    expect(bridge.connect.cloud).toHaveBeenCalled();
+    expect(text()).not.toContain('Finish signing in in your browser.');
+  });
+
   it('says why an OpenBots Cloud sign-in did not finish', async () => {
     const bridge = fakeBridge({ cloudUrl: 'https://app.openbots.example' });
     const why = 'You are signed out of OpenBots Cloud. Sign in again to go on where you left off.';

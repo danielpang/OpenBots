@@ -1,13 +1,13 @@
 import { createHash, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { APPLE_ISSUER, SECRET_DAYS, appleProvider, sameNonce } from './apple.js';
-import { loadConfig } from './config.js';
-import { generateMasterKey } from './secrets.js';
-import { ORIGIN, createTestApp, type TestApp } from './test-app.js';
+import { ORIGIN, createTestApp, type TestApp } from '@openbots/server/test-app';
+import { appleFromEnv } from './config.js';
+import { appleExtensions } from './index.js';
+import { APPLE_ISSUER, SECRET_DAYS, appleProvider, sameNonce } from './provider.js';
 
-// Sign in with Apple (apple.ts): absent until configured, then on the web and
-// natively, with Apple's keys faked so nothing reaches the network.
+// Sign in with Apple (provider.ts, index.ts): absent until configured, then on
+// the web and natively, with Apple's keys faked so nothing reaches the network.
 
 const ecKey = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const P8 = ecKey.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString().trim();
@@ -21,7 +21,7 @@ const APPLE_ENV = {
   APPLE_APP_BUNDLE_ID: 'com.example.openbots',
 };
 
-const base = { OPENBOTS_MASTER_KEY: generateMasterKey(), DATABASE_URL: 'postgres://unused' };
+const base = { NODE_ENV: 'test' };
 
 const json = (res: Response) => res.json() as Promise<Record<string, unknown>>;
 
@@ -49,12 +49,12 @@ function post(t: TestApp, path: string, body: unknown) {
 
 describe('Apple settings', () => {
   it('are off with none set', () => {
-    expect(loadConfig(base).oauth.apple).toBeUndefined();
+    expect(appleFromEnv(base)).toBeUndefined();
   });
 
   it('need all four, and name what is missing but never the key', () => {
     const run = () =>
-      loadConfig({ ...base, APPLE_CLIENT_ID: 'com.example.web', APPLE_PRIVATE_KEY: P8 });
+      appleFromEnv({ ...base, APPLE_CLIENT_ID: 'com.example.web', APPLE_PRIVATE_KEY: P8 });
     expect(run).toThrow(/APPLE_TEAM_ID: needed/);
     expect(run).toThrow(/APPLE_KEY_ID: needed/);
     try {
@@ -65,20 +65,20 @@ describe('Apple settings', () => {
   });
 
   it('refuse a bundle ID alone', () => {
-    expect(() => loadConfig({ ...base, APPLE_APP_BUNDLE_ID: 'com.example.app' })).toThrow(
+    expect(() => appleFromEnv({ ...base, APPLE_APP_BUNDLE_ID: 'com.example.app' })).toThrow(
       /APPLE_APP_BUNDLE_ID: set only with/,
     );
   });
 
   it('read a key written on one line', () => {
-    const apple = loadConfig({ ...base, ...APPLE_ENV }).oauth.apple!;
+    const apple = appleFromEnv({ ...base, ...APPLE_ENV })!;
     expect(apple.privateKey).toBe(P8);
     expect(apple.appBundleId).toBe('com.example.openbots');
   });
 });
 
 describe('the client secret', () => {
-  const config = loadConfig({ ...base, ...APPLE_ENV }).oauth.apple!;
+  const config = appleFromEnv({ ...base, ...APPLE_ENV })!;
 
   it('is an ES256 JWT from the team about the Services ID, for SECRET_DAYS', () => {
     const now = Date.UTC(2026, 10, 1);
@@ -142,11 +142,11 @@ describe('sameNonce', () => {
 describe('Sign in with Apple, not configured', () => {
   let t: TestApp;
   beforeAll(async () => {
-    t = await createTestApp();
+    t = await createTestApp({}, { extensions: appleExtensions(undefined) });
   });
   afterAll(() => t.close());
 
-  it('is absent from the capabilities', async () => {
+  it('is off in the capabilities', async () => {
     const caps = await json(await t.app.request('/api/v1/capabilities'));
     expect(caps.oauth).toEqual({ github: false, google: false, apple: false });
     expect(caps.nativeAppleSignIn).toBe(false);
@@ -195,9 +195,14 @@ describe('Sign in with Apple, configured', () => {
     const pair = await generateKeyPair('RS256');
     appleKey = pair.privateKey;
     jwk = { ...(await exportJWK(pair.publicKey)), kid: 'test-key', alg: 'RS256' };
-    t = await createTestApp(APPLE_ENV, {
-      apple: { keys: createLocalJWKSet({ keys: [jwk] }) },
-    });
+    t = await createTestApp(
+      {},
+      {
+        extensions: appleExtensions(appleFromEnv(APPLE_ENV), {
+          keys: createLocalJWKSet({ keys: [jwk] }),
+        }),
+      },
+    );
   });
   afterAll(() => t.close());
 

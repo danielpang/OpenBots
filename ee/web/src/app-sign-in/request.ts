@@ -1,9 +1,9 @@
-// Signing the iOS or Mac app in through this browser (server:
-// services/app-sign-in.ts). The app opens /app-sign-in with its platform,
-// its PKCE challenge and a state of its own. Someone not signed in yet signs
-// in or up first, in whatever way the server allows; the request waits in
-// this tab's session storage meanwhile, and the app's pages send them back
-// to it (`resumeAppSignIn`). Once they confirm, the server makes a one-time
+// Signing the iOS or Mac app in through this browser (ee/server
+// app-sign-in/service.ts). The app opens /app-sign-in with its platform, its
+// PKCE challenge and a state of its own. Someone not signed in yet signs in
+// or up first, in whatever way the server allows; the request waits in this
+// tab's session storage meanwhile, and the app's pages send them back to it
+// (`resumeAfterSignIn` in the web extensions). Once they confirm, the server makes a one-time
 // code and the browser goes to `openbots://app-sign-in#code=...&state=...`.
 // The code is in the fragment, so nothing between here and the app logs it.
 
@@ -86,4 +86,12 @@ export function takePendingAppSignIn(now = Date.now(), store = storage()): AppSi
   } catch {
     return null;
   }
+}
+
+/** Where a request that waited while its person signed in goes on, or null. */
+export function resumeAppSignIn(now = Date.now(), store = storage()): string | null {
+  const pending = takePendingAppSignIn(now, store);
+  if (!pending) return null;
+  const search = new URLSearchParams({ ...pending });
+  return `/app-sign-in?${search.toString()}`;
 }

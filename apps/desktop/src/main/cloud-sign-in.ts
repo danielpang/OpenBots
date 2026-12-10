@@ -1,8 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isSessionCookie, type SessionToken } from './tokens.js';
 
-// Signing in to OpenBots Cloud in the default browser (the server's
-// services/app-sign-in.ts). Google refuses sign-in inside an app's own web
+// Signing in to OpenBots Cloud in the default browser (the managed server's
+// app sign-in, ee/server). Only a server that says `appSignIn` in its
+// capabilities offers it (`available`); without it the account signs in in
+// the app's window, as before. Google refuses sign-in inside an app's own web
 // view, and the browser already knows the person's passwords and passkeys,
 // so the app never shows a sign-in form for the hosted service:
 //
@@ -85,6 +87,11 @@ export interface CloudSignInOptions {
 }
 
 export interface CloudSignIn {
+  /**
+   * Whether the server offers sign-in in the browser (`appSignIn` in
+   * /api/v1/capabilities). A yes is kept; a no or no answer is asked again.
+   */
+  available(): Promise<boolean>;
   /** Opens the browser at the hosted sign-in, for this Mac. */
   start(): Promise<void>;
   /**
@@ -98,8 +105,24 @@ export function createCloudSignIn(options: CloudSignInOptions): CloudSignIn {
   const now = options.now ?? Date.now;
   const random = options.randomBytes ?? ((n: number) => randomBytes(n));
   let pending: { verifier: string; state: string; at: number } | null = null;
+  let offered = false;
 
   return {
+    async available() {
+      if (offered) return true;
+      try {
+        const response = await options.fetch(new URL('/api/v1/capabilities', options.cloudUrl), {
+          redirect: 'error',
+        });
+        if (!response.ok) return false;
+        const capabilities = (await response.json()) as { appSignIn?: unknown };
+        offered = capabilities.appSignIn === true;
+      } catch {
+        return false;
+      }
+      return offered;
+    },
+
     async start() {
       const verifier = Buffer.from(random(32)).toString('base64url');
       const state = Buffer.from(random(16)).toString('base64url');

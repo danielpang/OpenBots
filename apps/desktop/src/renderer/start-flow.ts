@@ -310,7 +310,9 @@ export function createStartFlow(bridge: AppBridge, query: URLSearchParams) {
         clearError();
         return bridge.connect
           .cloud()
-          .then(() => setWelcome({ cloudWaiting: true }))
+          .then((how) => {
+            if (how === 'browser') setWelcome({ cloudWaiting: true });
+          })
           .catch(showError('cloud'));
       },
       setAddress: (address: string) => setWelcome({ address, warning: addressWarning(address) }),

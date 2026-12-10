@@ -60,7 +60,8 @@ export interface LauncherOptions {
   /**
    * OpenBots Cloud sign-in in the default browser (./cloud-sign-in.ts), and
    * where the session it ends with is kept (./tokens.ts). Without them the
-   * account's sign-in opens in the window, as before.
+   * account's sign-in opens in the window, as before; with them too when
+   * the server does not offer it (`CloudSignIn.available`).
    */
   cloudSignIn?: CloudSignIn;
   saveToken?: (profileId: string, token: SessionToken) => Promise<void>;
@@ -114,8 +115,12 @@ export interface Launcher {
   launch(): Promise<'welcome' | 'server' | 'start' | 'upgrade'>;
   /** Back to the three choices; saved profiles stay. */
   changeConnection(): Promise<void>;
-  /** OpenBots Cloud: opens the browser to sign in; `finishCloudSignIn` takes its answer. */
-  connectCloud(): Promise<void>;
+  /**
+   * OpenBots Cloud: opens the browser to sign in, where the server offers it
+   * (`finishCloudSignIn` takes its answer), or else the account's sign-in in
+   * the window. Says which.
+   */
+  connectCloud(): Promise<'browser' | 'window'>;
   /** The browser's `openbots://app-sign-in` answer: keeps the session and opens the account. */
   finishCloudSignIn(link: string): Promise<void>;
   checkServer(input: string): Promise<ServerCheckResult>;
@@ -191,13 +196,14 @@ export function createLauncher(options: LauncherOptions): Launcher {
 
     async connectCloud() {
       if (!cloudUrl) throw new Error('OpenBots accounts are not available yet.');
-      if (options.cloudSignIn) {
+      if (options.cloudSignIn && (await options.cloudSignIn.available())) {
         // Nothing is chosen until the browser comes back signed in.
         await options.cloudSignIn.start();
-        return;
+        return 'browser';
       }
       const profile = await profiles.setActive(CLOUD_PROFILE_ID);
       await window.openServer(profile, '/sign-in');
+      return 'window';
     },
 
     async finishCloudSignIn(link) {

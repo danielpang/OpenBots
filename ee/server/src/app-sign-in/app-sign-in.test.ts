@@ -3,13 +3,16 @@ import { Writable } from 'node:stream';
 import { and, eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { schema } from '../db/client.js';
-import { ORIGIN, createTestApp, type TestApp } from '../test-app.js';
+import { schema } from '@openbots/server/db/client';
+import { ORIGIN, createTestApp, type TestApp } from '@openbots/server/test-app';
+import { appSignInExtensions } from './index.js';
 
-// App sign-in through the browser (services/app-sign-in.ts): a signed-in
-// browser makes a one-time code bound to the app's PKCE challenge; the iOS
-// app trades it for a device key at /devices/pair, the Mac app for a session
-// that is a device too.
+// App sign-in through the browser (service.ts): a signed-in browser makes a
+// one-time code bound to the app's PKCE challenge; the iOS app trades it for
+// a device key at /app-sign-in/pair, the Mac app for a session that is a
+// device too. The core's /devices/pair takes QR codes only.
+
+const extensions = appSignInExtensions();
 
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64url');
 
@@ -97,7 +100,7 @@ describe('app sign-in on a self-hosted install', () => {
         done();
       },
     });
-    t = await createTestApp({}, { logger: pino({ level: 'debug' }, sink) });
+    t = await createTestApp({}, { logger: pino({ level: 'debug' }, sink), extensions });
     cookie = (await t.signUp('ada@example.com')).cookie!;
   });
   afterAll(() => t.close());
@@ -110,10 +113,10 @@ describe('app sign-in on a self-hosted install', () => {
     const { code, expiresAt } = await newCode('ios', challenge);
     expect(new Date(expiresAt).getTime()).toBeGreaterThan(Date.now());
 
-    // Without the verifier, or with another one, the code does nothing and is not spent.
+    // At the QR code route, or with another verifier, the code does nothing and is not spent.
     const missing = await request(t, 'POST', '/devices/pair', { body: pairBody(code) });
     expect(missing.status).toBe(401);
-    const wrong = await request(t, 'POST', '/devices/pair', {
+    const wrong = await request(t, 'POST', '/app-sign-in/pair', {
       body: pairBody(code, { codeVerifier: pkce().verifier }),
     });
     expect(wrong.status).toBe(401);
@@ -121,13 +124,13 @@ describe('app sign-in on a self-hosted install', () => {
     expect(missingText).not.toContain(code);
 
     const paired = await json<{ key: string; device: { id: string } }>(
-      request(t, 'POST', '/devices/pair', { body: pairBody(code, { codeVerifier: verifier }) }),
+      request(t, 'POST', '/app-sign-in/pair', { body: pairBody(code, { codeVerifier: verifier }) }),
     );
     expect(paired.key).toMatch(/^obk_/);
     const me = await request(t, 'GET', '/me', { key: paired.key });
     expect(me.status).toBe(200);
 
-    const again = await request(t, 'POST', '/devices/pair', {
+    const again = await request(t, 'POST', '/app-sign-in/pair', {
       body: pairBody(code, { codeVerifier: verifier }),
     });
     expect(again.status).toBe(401);
@@ -141,16 +144,22 @@ describe('app sign-in on a self-hosted install', () => {
     expect(await gone.json()).toMatchObject({ code: 'UNAUTHORIZED' });
   });
 
-  it('still pairs from a QR code with no verifier, and ignores one sent', async () => {
+  it('still pairs from a QR code at /devices/pair, and takes none at /app-sign-in/pair', async () => {
     const pairing = await json<{ qr: { code: string } }>(
       request(t, 'POST', '/devices/pairings', { cookie, body: {} }),
       201,
     );
-    await json(
-      request(t, 'POST', '/devices/pair', {
-        body: pairBody(pairing.qr.code, { codeVerifier: pkce().verifier }),
-      }),
-    );
+    const asAppSignIn = await request(t, 'POST', '/app-sign-in/pair', {
+      body: pairBody(pairing.qr.code, { codeVerifier: pkce().verifier }),
+    });
+    expect(asAppSignIn.status).toBe(401);
+    expect(await asAppSignIn.json()).toMatchObject({ code: 'PAIRING_INVALID' });
+    // The core route takes no verifier at all.
+    const withVerifier = await request(t, 'POST', '/devices/pair', {
+      body: pairBody(pairing.qr.code, { codeVerifier: pkce().verifier }),
+    });
+    expect(withVerifier.status).toBe(400);
+    await json(request(t, 'POST', '/devices/pair', { body: pairBody(pairing.qr.code) }));
   });
 
   it('signs the Mac app in with a session that is a device, revocable from Devices', async () => {
@@ -302,7 +311,7 @@ describe('app sign-in on a self-hosted install', () => {
     const { verifier, challenge } = pkce();
     const { code } = await newCode('ios', challenge);
     const phone = await json<{ key: string }>(
-      request(t, 'POST', '/devices/pair', { body: pairBody(code, { codeVerifier: verifier }) }),
+      request(t, 'POST', '/app-sign-in/pair', { body: pairBody(code, { codeVerifier: verifier }) }),
     );
     const viaDevice = await request(t, 'POST', '/app-sign-in/codes', {
       key: phone.key,
@@ -324,7 +333,7 @@ describe('app sign-in on a self-hosted install', () => {
     expect(await asSession.json()).toMatchObject({ code: 'PAIRING_INVALID' });
     // ...and is still good where it belongs.
     await json(
-      request(t, 'POST', '/devices/pair', {
+      request(t, 'POST', '/app-sign-in/pair', {
         body: pairBody(iosCode, { codeVerifier: ios.verifier }),
       }),
     );
@@ -332,7 +341,7 @@ describe('app sign-in on a self-hosted install', () => {
     // The Mac app's code makes no device key...
     const mac = pkce();
     const { code: macCode } = await newCode('desktop', mac.challenge);
-    const asPair = await request(t, 'POST', '/devices/pair', {
+    const asPair = await request(t, 'POST', '/app-sign-in/pair', {
       body: pairBody(macCode, { codeVerifier: mac.verifier }),
     });
     expect(asPair.status).toBe(401);
@@ -348,7 +357,7 @@ describe('app sign-in on a self-hosted install', () => {
     const mac = pkce();
     const { code } = await newCode('desktop', mac.challenge);
     for (let i = 0; i < 5; i++) {
-      const res = await request(t, 'POST', '/devices/pair', {
+      const res = await request(t, 'POST', '/app-sign-in/pair', {
         body: pairBody(code, { codeVerifier: mac.verifier }),
       });
       expect(res.status).toBe(401);
@@ -391,7 +400,7 @@ describe('app sign-in on a self-hosted install', () => {
 describe('app sign-in in local mode', () => {
   it('makes no session: the Mac app signs this install in itself', async () => {
     const token = 'x'.repeat(40);
-    const t = await createTestApp({ OPENBOTS_LOCAL_TOKEN: token });
+    const t = await createTestApp({ OPENBOTS_LOCAL_TOKEN: token }, { extensions });
     try {
       const local = await t.app.request('/api/v1/local/session', {
         method: 'POST',
@@ -426,7 +435,10 @@ describe('app sign-in across organizations', () => {
   let other: string;
 
   beforeAll(async () => {
-    t = await createTestApp({ OPENBOTS_DEPLOYMENT: 'managed', OPENBOTS_SIGNUP_MODE: 'open' });
+    t = await createTestApp(
+      { OPENBOTS_DEPLOYMENT: 'managed', OPENBOTS_SIGNUP_MODE: 'open' },
+      { extensions },
+    );
     ada = (await t.signUp('ada@example.com')).cookie!;
     bob = (await t.signUp('bob@example.com')).cookie!;
     other = await t.createOrganization('Other');
@@ -609,7 +621,7 @@ describe('app sign-in across organizations', () => {
       .set({ suspendedAt: new Date() })
       .where(eq(schema.workspaceMembers.userId, adaId));
     try {
-      const res = await request(t, 'POST', '/devices/pair', {
+      const res = await request(t, 'POST', '/app-sign-in/pair', {
         body: pairBody(code, { codeVerifier: verifier }),
       });
       expect(res.status).toBe(401);

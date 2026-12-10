@@ -4,7 +4,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWK } from
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { schema } from '@openbots/server/db/client';
 import { ORIGIN, createTestApp, type TestApp } from '@openbots/server/test-app';
-import { managedExtensions } from './index.js';
+import { appleFromEnv, managedExtensions } from './index.js';
 import { emailTo, mailbox, post, sessionOf, signUpByEmail } from './testing.js';
 
 // Sign-in on the hosted service (phase 4): invite-only sign-up holds for
@@ -67,10 +67,13 @@ describe('hosted sign-in', () => {
     appleKey = pair.privateKey;
     const jwk: JWK = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'RS256' };
     t = await createTestApp(
-      { OPENBOTS_DEPLOYMENT: 'managed', OPENBOTS_SIGNUP_MODE: 'invite', ...APPLE_ENV },
+      { OPENBOTS_DEPLOYMENT: 'managed', OPENBOTS_SIGNUP_MODE: 'invite' },
       {
-        extensions: managedExtensions({ email: emailTo(mail) }),
-        apple: { keys: createLocalJWKSet({ keys: [jwk] }) },
+        extensions: managedExtensions({
+          email: emailTo(mail),
+          apple: appleFromEnv(APPLE_ENV),
+          appleOptions: { keys: createLocalJWKSet({ keys: [jwk] }) },
+        }),
       },
     );
     const first = await signUpByEmail(t, mail, 'owner@example.com');

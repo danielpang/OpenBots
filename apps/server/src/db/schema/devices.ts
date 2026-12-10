@@ -12,8 +12,9 @@ export type DevicePlatform = (typeof DEVICE_PLATFORMS)[number];
 
 /**
  * Who made a pairing: a person in the app (`user`), `openbots pair` (`cli`),
- * or a signed-in browser handing a sign-in to the iOS or Mac app (`app`,
- * services/app-sign-in.ts), whose code needs the app's PKCE verifier.
+ * or a signed-in browser handing a sign-in to the iOS or Mac app (`app`, the
+ * managed build's app sign-in in ee/server), whose code needs the app's PKCE
+ * verifier.
  */
 export const PAIRING_CREATORS = ['user', 'cli', 'app'] as const;
 export type PairingCreator = (typeof PAIRING_CREATORS)[number];
@@ -44,9 +45,10 @@ export const devices = pgTable(
     apiKeyId: uuid('api_key_id').references(() => apikeys.id, { onDelete: 'set null' }),
     /**
      * The better-auth session a Mac app signed in through the browser works
-     * with (services/app-sign-in.ts), instead of an API key; null for every
-     * other device. Revoking the device deletes the session, and the session
-     * ending (sign-out, expiry) revokes the device.
+     * with (the managed build's app sign-in, ee/server), instead of an API
+     * key; null for every other device, and always on a self-hosted install.
+     * Revoking the device deletes the session, and the session ending
+     * (sign-out, expiry) revokes the device.
      */
     sessionId: uuid('session_id').references(() => sessions.id, { onDelete: 'set null' }),
     /** The APNs (or later FCM) token, sealed; null until `PUT /devices/{id}/push`. */
@@ -92,8 +94,9 @@ export const devicePairings = pgTable(
     codeChallenge: text('code_challenge'),
     /**
      * The app an app sign-in's code is for: `ios` trades it at
-     * `POST /devices/pair`, `desktop` at `POST /app-sign-in/session`, and
-     * neither at the other's route. Null for a QR pairing.
+     * `POST /app-sign-in/pair`, `desktop` at `POST /app-sign-in/session` (both
+     * the managed build's), and neither at the other's route, nor at
+     * `POST /devices/pair`. Null for a QR pairing.
      */
     appPlatform: text('app_platform').$type<'ios' | 'desktop'>(),
     expiresAt: timestamptz('expires_at').notNull(),

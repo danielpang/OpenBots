@@ -16,7 +16,6 @@ import {
   githubInstallationWorkspaces,
   inWorkspace,
   pairingWorkspace,
-  sessionDeviceWorkspace,
   webhookWorkspaces,
   workspaceIds,
 } from './scope.js';
@@ -262,9 +261,13 @@ describe('row-level security between organizations', () => {
     expect(await deviceWorkspaces(t.deps.db, Buffer.alloc(32, 9))).toEqual([]);
     expect(await pairingWorkspace(t.deps.db, hash)).toBe(orgA);
     expect(await pairingWorkspace(t.deps.db, Buffer.alloc(32, 9))).toBeNull();
-    expect(await sessionDeviceWorkspace(t.deps.db, '00000000-0000-4000-8000-000000000000')).toBe(
-      null,
+    // The managed build's app sign-in asks this one (ee/server).
+    const sessionDevice = rowsOf<{ id: string | null }>(
+      await t.deps.db.execute(
+        sql`select openbots_session_device_workspace(${'00000000-0000-4000-8000-000000000000'}::uuid) as id`,
+      ),
     );
+    expect(sessionDevice).toEqual([{ id: null }]);
     expect(await devicesExist(t.deps.db)).toBe(true);
     // In organization A, B's device is out of reach too.
     const inA = await inWorkspace(orgA, () =>

@@ -123,6 +123,29 @@ describe('routes', () => {
     }
   });
 
+  it('has no app sign-in page of its own, and fills it from the managed build', async () => {
+    server.routes = { ...selfHosted, '/api/v1/me': me('owner') };
+    const core = await renderPath('/app-sign-in?platform=desktop');
+    expect(core.html).not.toContain('Sign in to the app');
+    expect(core.html).toContain('Not Found');
+
+    configureWeb({
+      appSignIn: {
+        load: async ({ search }) => search.platform,
+        Component: ({ loaded }) => <p>{`App sign-in for ${String(loaded)}`}</p>,
+      },
+      resumeAfterSignIn: () => '/app-sign-in?platform=ios',
+    });
+    try {
+      server.routes = { ...managed, '/api/v1/me': me('member') };
+      const page = await renderPath('/');
+      expect(page.pathname).toBe('/app-sign-in');
+      expect(page.html).toContain('App sign-in for ios');
+    } finally {
+      configureWeb({});
+    }
+  });
+
   it('sends someone with no active organization, or suspended in it, to onboarding', async () => {
     const nobody = { ...me('member'), role: null, workspace: null, limits: null };
     server.routes = { ...managed, '/api/v1/me': nobody };

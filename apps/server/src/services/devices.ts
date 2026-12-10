@@ -12,7 +12,6 @@ import {
   devicesExist,
   inWorkspace,
   pairingWorkspace,
-  sessionDeviceWorkspace,
 } from '../db/scope.js';
 import type { DevicePlatform, PairingCreator } from '../db/schema/devices.js';
 import { DomainError, notFound } from '../errors.js';
@@ -192,11 +191,12 @@ export interface CreatePairingInput {
    */
   relay?: Pick<RelayLink, 'wake'>;
   /**
-   * An app sign-in's PKCE challenge (services/app-sign-in.ts): the code then
-   * works only with the app's verifier.
+   * A PKCE challenge stored with the pairing, and with it the app the code
+   * is for: the managed build's app sign-in (ee/server). Such a pairing is
+   * spent only by a caller whose `accept` takes it (`spendPairing`), never
+   * by a QR code's `POST /devices/pair`.
    */
   codeChallenge?: string;
-  /** With `codeChallenge`: the app the code is for, and so the one route that takes it. */
   appPlatform?: 'ios' | 'desktop';
 }
 
@@ -296,8 +296,6 @@ export interface PairRequest {
   publicKey: string;
   pushKey: string;
   ownerName?: string;
-  /** The PKCE verifier, for a code an app sign-in made (services/app-sign-in.ts). */
-  codeVerifier?: string;
 }
 
 export interface PairResult {
@@ -318,6 +316,8 @@ export interface CompletePairingInput {
    * through the tunnel; `publicKey` must equal it.
    */
   handshakeKey?: Uint8Array;
+  /** Which pairings this caller may spend (`spendPairing`); a plain one only by default. */
+  accept?: (pairing: PairingRow) => boolean;
 }
 
 /**
@@ -326,7 +326,7 @@ export interface CompletePairingInput {
  * and its API key. The key is in the answer and nowhere else.
  */
 export async function completePairing(input: CompletePairingInput): Promise<PairResult> {
-  const { db, auth, config, infra, body, handshakeKey } = input;
+  const { db, auth, config, infra, body, handshakeKey, accept } = input;
   const code = fromBase64url(body.code, PAIRING_CODE_BYTES);
   if (!code) throw pairingInvalid();
   const publicKey = fromBase64url(body.publicKey, DEVICE_KEY_BYTES);
@@ -337,9 +337,7 @@ export async function completePairing(input: CompletePairingInput): Promise<Pair
   if (handshakeKey && !sameBytes(handshakeKey, publicKey)) throw pairingKeyMismatch();
 
   const { workspaceId, pairing } = await spendPairing(db, code, {
-    codeVerifier: body.codeVerifier,
-    // A QR code has no challenge and pairs any device; an app sign-in's only the iOS app.
-    appPlatform: 'ios',
+    ...(accept ? { accept } : {}),
     check: async (tx, ws) => {
       if (await deviceKeyTaken(tx, ws, publicKey)) throw devicePaired();
     },
@@ -457,35 +455,30 @@ export async function completePairing(input: CompletePairingInput): Promise<Pair
   };
 }
 
-/** RFC 7636 S256: the base64url SHA-256 of the verifier, compared in constant time. */
-export function verifierMatches(verifier: string | undefined, challenge: string): boolean {
-  if (typeof verifier !== 'string' || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) return false;
-  const computed = Buffer.from(createHash('sha256').update(verifier).digest('base64url'));
-  const expected = Buffer.from(challenge);
-  return computed.length === expected.length && timingSafeEqual(computed, expected);
-}
+/** A pairing nothing but a QR code or `openbots pair` made: it carries no challenge. */
+export const plainPairing = (pairing: PairingRow) => pairing.codeChallenge === null;
 
 /**
  * Spends a pairing code once: every check that can refuse runs first (the
- * code is live and unspent, its owner still an active member, an app
- * sign-in's verifier matches its challenge, and the caller's own `check`),
- * then the code is marked used with a conditional update, so two callers
- * racing for one code cannot both win. Every refusal of the code is the same
- * 401 PAIRING_INVALID. `requireChallenge` takes only an app sign-in's code.
- * `appPlatform` is the app the calling route serves: an app sign-in's code
- * made for the other app is refused like any other, and stays unspent (the
- * route has already counted the try against the code's limit).
+ * code is live and unspent, the caller may spend this kind of pairing, its
+ * owner is still an active member, and the caller's own `check`), then the
+ * code is marked used with a conditional update, so two callers racing for
+ * one code cannot both win. Every refusal of the code is the same 401
+ * PAIRING_INVALID. `accept` says which pairings the caller may spend: by
+ * default only a plain one (`plainPairing`); a pairing with a challenge is
+ * the managed build's app sign-in, which spends it with its own `accept`.
+ * A pairing `accept` refuses stays unspent (the route has already counted
+ * the try against the code's limit).
  */
 export async function spendPairing(
   db: Db,
   code: Uint8Array,
   options: {
-    codeVerifier?: string;
-    requireChallenge?: boolean;
-    appPlatform: 'ios' | 'desktop';
+    accept?: (pairing: PairingRow) => boolean;
     check?: (tx: Db, workspaceId: string) => Promise<void>;
-  },
+  } = {},
 ): Promise<{ workspaceId: string; pairing: PairingRow }> {
+  const accept = options.accept ?? plainPairing;
   const hash = pairingCodeHash(code);
   const workspaceId = await pairingWorkspace(db, hash);
   if (!workspaceId) throw pairingInvalid();
@@ -504,16 +497,7 @@ export async function spendPairing(
       if (!row || !sameBytes(row.codeHash, hash) || row.usedAt !== null || !found.live) {
         throw pairingInvalid();
       }
-      // A code an app sign-in made works only with that app's verifier.
-      if (row.codeChallenge !== null && !verifierMatches(options.codeVerifier, row.codeChallenge)) {
-        throw pairingInvalid();
-      }
-      if (options.requireChallenge && row.codeChallenge === null) throw pairingInvalid();
-      // An app sign-in's code is for one app: the iOS app's never makes a web
-      // session, the Mac app's never a device key.
-      if (row.codeChallenge !== null && row.appPlatform !== options.appPlatform) {
-        throw pairingInvalid();
-      }
+      if (!accept(row)) throw pairingInvalid();
       // An owner suspended or removed since the link was made pairs nothing.
       if (row.ownerId && !(await ownerActive(tx, { ownerId: row.ownerId, workspaceId }))) {
         throw pairingInvalid();
@@ -694,8 +678,9 @@ export async function revokeDevice(
     }
     if (device.sessionId) {
       const sessionId = device.sessionId;
-      // A Mac signed in through the browser holds a session, not a key
-      // (services/app-sign-in.ts). Sessions are the directory's (db/scope.ts).
+      // A Mac signed in through the browser holds a session, not a key (the
+      // managed build's app sign-in, ee/server; never on a self-hosted
+      // install). Sessions are the directory's (db/scope.ts).
       await asDirectory(() =>
         db
           .delete(schema.sessions)
@@ -859,42 +844,6 @@ export async function touchDevice(
 }
 
 /**
- * `touchDevice` for a Mac signed in through the browser, whose device holds
- * a session: at most once a minute per session (per process here). The
- * device is found in its own organization, which the session may have
- * switched away from (sessionDeviceWorkspace), and only as the session's
- * user's.
- */
-export async function touchSessionDevice(
-  db: Db,
-  { sessionId, userId }: { sessionId: string; userId: string },
-  now = Date.now(),
-): Promise<void> {
-  const key = `session:${sessionId}`;
-  const last = touched.get(key);
-  if (last !== undefined && now - last < TOUCH_INTERVAL_MS) return;
-  if (touched.size > 10_000) touched.clear();
-  touched.set(key, now);
-  const workspaceId = await sessionDeviceWorkspace(db, sessionId);
-  if (!workspaceId) return;
-  const cutoff = new Date(now - TOUCH_INTERVAL_MS);
-  await inWorkspace(workspaceId, () =>
-    db
-      .update(schema.devices)
-      .set({ lastSeenAt: new Date(now) })
-      .where(
-        and(
-          eq(schema.devices.workspaceId, workspaceId),
-          eq(schema.devices.sessionId, sessionId),
-          eq(schema.devices.ownerId, userId),
-          isNull(schema.devices.revokedAt),
-          or(isNull(schema.devices.lastSeenAt), lte(schema.devices.lastSeenAt, cutoff)),
-        ),
-      ),
-  );
-}
-
-/**
  * Every unrevoked device with this static key, one per organization it is
  * paired with, the oldest pairing first: the relay adapter's lookup after
  * the handshake. Empty when no organization has it.
@@ -1028,7 +977,6 @@ const always = () => true;
 export const DEVICE_KEY_RULES: readonly DeviceKeyRule[] = [
   { method: 'POST', path: /^\/api-keys$/ },
   { method: 'POST', path: /^\/devices\/pairings$/ },
-  { method: 'POST', path: /^\/app-sign-in\/codes$/ },
   { method: 'POST', path: /^\/bots\/[^/]+\/endpoints$/ },
   { method: 'POST', path: /^\/endpoints\/[^/]+\/rotate$/ },
   {
@@ -1070,6 +1018,7 @@ export const DEVICE_KEY_RULES: readonly DeviceKeyRule[] = [
   { method: 'PATCH', path: /^\/providers\/[^/]+$/, when: beyond('name', 'smallModelId') },
   // The managed build's (ee/server); a self-hosted install answers 404 there anyway.
   { method: 'POST', path: /^\/organization\/invitations$/ },
+  { method: 'POST', path: /^\/app-sign-in\/codes$/ },
 ];
 
 /** The rule for a request, by method and its path under `/api/v1`, if any. */

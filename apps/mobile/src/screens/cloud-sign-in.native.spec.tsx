@@ -10,6 +10,7 @@ import { CloudSignInCard } from './onboarding';
 const mockSignIn = jest.fn<() => Promise<void>>();
 const mockApple = jest.fn<() => Promise<void>>();
 const mockReplace = jest.fn();
+const mockOffer = jest.fn<() => Promise<{ browser: boolean; apple: boolean }>>();
 jest.mock('expo-camera', () => ({ CameraView: () => null, useCameraPermissions: () => [] }));
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), replace: (...args: unknown[]) => mockReplace(...args) },
@@ -19,7 +20,10 @@ jest.mock('../api/provider', () => ({
   APPLE_SIGN_IN_BUILD: false,
   useMobile: () => ({ signInToCloud: mockSignIn, signInWithApple: mockApple }),
 }));
-jest.mock('../api/cloud-sign-in', () => ({ CloudSignInCancelled: class extends Error {} }));
+jest.mock('../api/cloud-sign-in', () => ({
+  CloudSignInCancelled: class extends Error {},
+  cloudCapabilities: () => mockOffer(),
+}));
 jest.mock('expo-apple-authentication', () => ({ isAvailableAsync: async () => true }));
 jest.mock('../hosts/pairing', () => ({ parsePairingLink: jest.fn() }));
 jest.mock('../hosts/connection-qr', () => ({ parseConnectionQr: jest.fn() }));
@@ -29,12 +33,13 @@ beforeEach(() => {
   mockSignIn.mockReset().mockResolvedValue(undefined);
   mockApple.mockReset();
   mockReplace.mockReset();
+  mockOffer.mockReset().mockResolvedValue({ browser: true, apple: false });
 });
 
 describe('OpenBots Cloud sign-in', () => {
   it('signs in through the browser and opens the Bots', async () => {
     render(<CloudSignInCard />);
-    fireEvent.press(screen.getByRole('button', { name: 'Sign in to OpenBots Cloud' }));
+    fireEvent.press(await screen.findByRole('button', { name: 'Sign in to OpenBots Cloud' }));
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/(tabs)/bots'));
     expect(mockSignIn).toHaveBeenCalledTimes(1);
   });
@@ -42,7 +47,7 @@ describe('OpenBots Cloud sign-in', () => {
   it('says nothing when the person closes the browser', async () => {
     mockSignIn.mockRejectedValueOnce(new CloudSignInCancelled());
     render(<CloudSignInCard />);
-    fireEvent.press(screen.getByRole('button', { name: 'Sign in to OpenBots Cloud' }));
+    fireEvent.press(await screen.findByRole('button', { name: 'Sign in to OpenBots Cloud' }));
     await waitFor(() =>
       expect(
         screen.getByRole('button', { name: 'Sign in to OpenBots Cloud' }).props.accessibilityState
@@ -57,13 +62,23 @@ describe('OpenBots Cloud sign-in', () => {
   it('says why a sign-in failed', async () => {
     mockSignIn.mockRejectedValueOnce(new Error('This pairing code is not valid.'));
     render(<CloudSignInCard />);
-    fireEvent.press(screen.getByRole('button', { name: 'Sign in to OpenBots Cloud' }));
+    fireEvent.press(await screen.findByRole('button', { name: 'Sign in to OpenBots Cloud' }));
     await waitFor(() => expect(screen.getByText('This pairing code is not valid.')).toBeTruthy());
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
-  it('offers no native Apple button in a build without the entitlement', () => {
+  it('offers no native Apple button in a build without the entitlement', async () => {
+    mockOffer.mockResolvedValue({ browser: true, apple: true });
     render(<CloudSignInCard />);
+    await screen.findByRole('button', { name: 'Sign in to OpenBots Cloud' });
     expect(screen.queryByRole('button', { name: /Apple/ })).toBeNull();
+  });
+
+  it('shows nothing for a server that does not offer it, such as a self-hosted one', async () => {
+    mockOffer.mockResolvedValue({ browser: false, apple: false });
+    render(<CloudSignInCard />);
+    await waitFor(() => expect(mockOffer).toHaveBeenCalled());
+    expect(screen.queryByText('OpenBots Cloud')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign in to OpenBots Cloud' })).toBeNull();
   });
 });

@@ -931,9 +931,6 @@ importers:
       ioredis:
         specifier: 'catalog:'
         version: 5.11.1(supports-color@10.2.2)
-      jose:
-        specifier: 6.2.12
-        version: 6.2.12
       linkedom:
         specifier: ^0.18.13
         version: 0.18.13
@@ -1155,6 +1152,9 @@ importers:
       hono:
         specifier: 'catalog:'
         version: 4.13.18
+      jose:
+        specifier: 6.2.12
+        version: 6.2.12
       stripe:
         specifier: 'catalog:'
         version: 23.1.0(@types/node@24.19.2)
@@ -1168,9 +1168,9 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.12.0(jiti@2.7.0)(supports-color@10.2.2)
-      jose:
-        specifier: 6.2.12
-        version: 6.2.12
+      pino:
+        specifier: 'catalog:'
+        version: 10.4.0
       tsx:
         specifier: 'catalog:'
         version: 4.23.15

@@ -157,3 +157,30 @@ describe('cloud sign-in', () => {
     expect(error.message).not.toContain('secret-code');
   });
 });
+
+describe('whether the server offers sign-in in the browser', () => {
+  it('asks the capabilities, and keeps a yes', async () => {
+    const { signIn, fetch } = setup(() => Response.json({ appSignIn: true }));
+    await expect(signIn.available()).resolves.toBe(true);
+    await expect(signIn.available()).resolves.toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(String(fetch.mock.calls[0]![0])).toBe(`${CLOUD}/api/v1/capabilities`);
+  });
+
+  it('says no for a server without it, and asks again next time', async () => {
+    const { signIn, fetch } = setup(() =>
+      Response.json({ oauth: { github: false, google: false } }),
+    );
+    await expect(signIn.available()).resolves.toBe(false);
+    await expect(signIn.available()).resolves.toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('says no when the server does not answer', async () => {
+    const down = setup(() => new Response('', { status: 503 }));
+    await expect(down.signIn.available()).resolves.toBe(false);
+    const { signIn, fetch } = setup();
+    fetch.mockRejectedValueOnce(new TypeError('fetch failed'));
+    await expect(signIn.available()).resolves.toBe(false);
+  });
+});

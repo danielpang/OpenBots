@@ -976,6 +976,234 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/app-sign-in/codes': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Make a one-time code that signs the iOS or Mac app in (a browser session only)
+     * @description The web app calls this at /app-sign-in once the person confirms, then sends the browser to `openbots://app-sign-in#code=...&state=...`. The code lasts 5 minutes, works once, and only with the verifier of `codeChallenge`. API keys answer 403 SESSION_REQUIRED.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AppSignInCodeRequest'];
+        };
+      };
+      responses: {
+        /** @description The code */
+        201: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AppSignInCode'];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+        /** @description Not signed in */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+        /** @description Too many open codes and pairings (TOO_MANY_PAIRINGS) */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/app-sign-in/pair': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Trade an app sign-in code for a device key (the iOS app)
+     * @description As `POST /devices/pair` for a QR code, for a code made for the iOS app, with its PKCE verifier. No authentication: the code and the verifier are the credential. Rate-limited per client (10 an hour) and per code (5 tries, counted with `POST /devices/pair` and `POST /app-sign-in/session`). Answers the device’s API key once.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AppSignInPairRequest'];
+        };
+      };
+      responses: {
+        /** @description The device, its API key and the owner */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AppSignInPairResult'];
+          };
+        };
+        /** @description Invalid request, or the key is not the tunnel’s (PAIRING_KEY_MISMATCH) */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+        /** @description The code is unknown, used, expired, not an iOS app sign-in code, or the verifier is wrong (PAIRING_INVALID) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+        /** @description The device is paired already */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+        /** @description Too many attempts */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/app-sign-in/session': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Trade an app sign-in code for a session (the Mac app)
+     * @description No authentication: the code and its PKCE verifier are the credential. Rate-limited per client (10 an hour) and per code (5 tries). Sets the session cookie and makes the Mac a device, which Settings > Devices can revoke. The iOS app trades its code at `POST /app-sign-in/pair` instead.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AppSessionRequest'];
+        };
+      };
+      responses: {
+        /** @description The device and its owner, with the session cookie set */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AppSession'];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+        /** @description The code is unknown, used, expired, not a Mac app sign-in code, or the verifier is wrong (PAIRING_INVALID) */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+        /** @description This server signs in from the Mac app only (LOCAL_ONLY) */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+        /** @description Too many attempts */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/problem+json': components['schemas']['Problem'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/billing': {
     parameters: {
       query?: never;
@@ -1561,6 +1789,77 @@ export interface components {
       invitedBy: string | null;
       /** Format: date-time */
       expiresAt: string;
+    };
+    AppSignInCode: {
+      /** @description The one-time code, base64url; shown only once */
+      code: string;
+      /** Format: date-time */
+      expiresAt: string;
+    };
+    AppSignInCodeRequest: {
+      /**
+       * @description The app being signed in
+       * @enum {string}
+       */
+      platform: 'ios' | 'desktop';
+      /** @description The app's PKCE challenge: base64url SHA-256 of its verifier */
+      codeChallenge: string;
+    };
+    AppSignInPairResult: {
+      device: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        /** @enum {string} */
+        platform: 'ios';
+        /** Format: date-time */
+        createdAt: string;
+      };
+      /** @description The device's API key; shown only once */
+      key: string;
+      owner: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+      };
+      /** @description The owner has no model provider or no Bot yet: run the first-run steps */
+      setupNeeded: boolean;
+    };
+    AppSignInPairRequest: {
+      /** @description From the app sign-in, base64url */
+      code: string;
+      /** @description The PKCE verifier the challenge was made from */
+      codeVerifier: string;
+      name: string;
+      /** @enum {string} */
+      platform: 'ios';
+      /** @description The device's X25519 static key, base64url */
+      publicKey: string;
+      /** @description 32 random bytes, base64url */
+      pushKey: string;
+    };
+    AppSession: {
+      device: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        /** @enum {string} */
+        platform: 'desktop';
+        /** Format: date-time */
+        createdAt: string;
+      };
+      user: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+      };
+    };
+    AppSessionRequest: {
+      code: string;
+      /** @description The PKCE verifier the challenge was made from */
+      codeVerifier: string;
+      /** @description This Mac's name in Devices */
+      name: string;
     };
     Billing: {
       plan: {
