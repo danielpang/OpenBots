@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
+import { MemoryRegistry } from './registry.js';
 import {
+  earlyInItsMinute,
   connectClient,
   linkHost,
   makeHost,
@@ -249,7 +251,10 @@ describe('client stream', () => {
   });
 
   it('closes the stream that carries host bytes past the host minute, and keeps the link', async () => {
-    const relay = await startRelay({ limits: { bytesPerMinute: 1_000 } });
+    const relay = await startRelay({
+      registry: earlyInItsMinute(new MemoryRegistry()),
+      limits: { bytesPerMinute: 1_000 },
+    });
     const host = makeHost();
     const link = await linkHost(relay, host);
     const { client, stream } = await connectClient(relay, host, link);

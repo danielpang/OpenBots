@@ -2,6 +2,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { afterEach } from 'vitest';
 import { WebSocket, type RawData } from 'ws';
 import { createRelay, type Relay, type RelayOptions } from '../relay.js';
+import type { Registry } from '../registry.js';
 import { fromBase64Url, helloMessage, hostIdFor, toBase64Url } from '../identity.js';
 
 // Helpers for the relay's tests: a relay on port 0 that is closed after each
@@ -159,4 +160,29 @@ export function prefixed(stream: number, payload: Buffer): Buffer {
   frame.writeUInt32BE(stream, 0);
   payload.copy(frame, 4);
   return frame;
+}
+
+/**
+ * The registry with its clock moved to ten seconds into a minute. The limits
+ * count in fixed minutes of the registry's clock, so a test that counts bytes
+ * against a limit would otherwise lose its first bytes when the real clock
+ * passes a minute boundary part way through.
+ */
+export function earlyInItsMinute(registry: Registry): Registry {
+  let shift: number | undefined;
+  return new Proxy(registry, {
+    get(target, property) {
+      if (property === 'time') {
+        return async () => {
+          const time = await target.time();
+          shift ??= 10_000 - (time % 60_000);
+          return time + shift;
+        };
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === 'function'
+        ? (value as (...args: unknown[]) => unknown).bind(target)
+        : value;
+    },
+  });
 }
