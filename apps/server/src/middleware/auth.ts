@@ -187,6 +187,15 @@ export async function authenticateAccount(deps: AuthDeps, headers: Headers): Pro
   if (apiKeyId && organizationId) {
     await touchDevice(db, { workspaceId: organizationId, apiKeyId }).catch(() => undefined);
   }
+  // A session's use, for the managed build (a Mac signed in through the
+  // browser holds one as its device's credential, ee/server).
+  const sessionUsed = deps.extensions?.sessionUsed;
+  if (sessionId && sessionUsed) {
+    const session = { id: sessionId, userId: user.id };
+    await Promise.resolve()
+      .then(() => sessionUsed(session, db))
+      .catch(() => undefined);
+  }
   return {
     id: user.id,
     email: user.email,

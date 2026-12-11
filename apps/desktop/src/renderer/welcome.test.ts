@@ -54,7 +54,7 @@ function fakeBridge(status: StackStatus, phases: StackPhase[] = ['pulling', 'sta
     },
     connect: {
       options: vi.fn(async () => ({ cloudUrl: null, chosen: false })),
-      cloud: vi.fn(async () => undefined),
+      cloud: vi.fn(async () => 'window' as const),
       check: vi.fn(async (url: string) => ({ url, setupRequired: true, warning: null })),
       server: vi.fn(async () => undefined),
       local: vi.fn(async () => undefined),

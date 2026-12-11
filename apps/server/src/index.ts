@@ -10,6 +10,7 @@ export type {
   ComputerWorkKind,
   ComputerWorkRefusal,
   ComputerWorkRequest,
+  ExtensionCapabilities,
   ServerExtensions,
   ExtensionContext,
 } from './extensions.js';

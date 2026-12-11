@@ -32,7 +32,7 @@ export interface DesktopHandlers {
   removeProfile(id: string): Promise<ProfilesView>;
   openProfile(id: string): Promise<void>;
   connectOptions(): Promise<ConnectOptions>;
-  connectCloud(): Promise<void>;
+  connectCloud(): Promise<'browser' | 'window'>;
   checkServer(url: string): Promise<ServerCheckResult>;
   connectServer(url: string): Promise<void>;
   connectLocal(): Promise<void>;

@@ -14,7 +14,7 @@ import { createInfra } from './infra/index.js';
 import { schema, type Db } from './db/client.js';
 import { inWorkspace, scopedDb } from './db/scope.js';
 import type { ServerExtensions } from './extensions.js';
-import { createLogger } from './logger.js';
+import { createLogger, type Logger } from './logger.js';
 import { generateMasterKey } from './secrets.js';
 import { startTestS3, type TestS3 } from './storage/test-s3.js';
 import { attachGateway } from './ws/gateway.js';
@@ -101,11 +101,13 @@ export interface TestAppOptions {
   rateLimit?: boolean;
   /** The managed build's extensions (ee/server tests). */
   extensions?: ServerExtensions;
+  /** A logger to read what the server logs; silent by default. */
+  logger?: Logger;
 }
 
 export async function createTestApp(
   env: Record<string, string> = {},
-  { rateLimit = false, extensions }: TestAppOptions = {},
+  { rateLimit = false, extensions, logger: testLogger }: TestAppOptions = {},
 ): Promise<TestApp> {
   const testDb = await createTestDb();
   const ownFilesDir = env.OPENBOTS_FILES_DIR
@@ -124,19 +126,22 @@ export async function createTestApp(
     ...(s3 ? s3.env() : {}),
     ...env,
   });
-  const logger = createLogger('silent');
+  const logger = testLogger ?? createLogger('silent');
   // The app works under row-level security (db/scope.ts); tests set up and
   // check rows with `t.db`, the database owner's handle, which has none.
   const owner = testDb.db;
   const db = scopedDb(owner);
   const infra = createInfra(config);
+  const context = { config, db, logger, infra };
   const auth = createAuth({
     config,
     db,
     logger,
     limiter: infra.limiter,
     rateLimit,
-    plugins: extensions?.authPlugins?.({ config, db, logger, infra }) ?? [],
+    plugins: extensions?.authPlugins?.(context) ?? [],
+    socialProviders: extensions?.socialProviders?.(context) ?? {},
+    trustedOrigins: extensions?.trustedOrigins ?? [],
   });
   const deps: AppDeps = { config, db, logger, infra, auth, ...(extensions ? { extensions } : {}) };
   const app = createApp(deps, { webDist: '' });

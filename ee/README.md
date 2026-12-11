@@ -52,6 +52,27 @@ production) the 6-digit email verification code is in the server's log. For the 
 app with hot reload, `pnpm --filter @openbots/ee-web dev` proxies to the
 server on :3000.
 
+## Sign-in
+
+The hosted service uses the core's sign-in (email, and GitHub and Google once their settings are
+set) and adds two ways in of its own
+([docs/SELF_HOSTING.md](../docs/SELF_HOSTING.md#sign-in-providers)):
+
+- Sign in with Apple, on the web and natively in the iOS app, once the `APPLE_` settings are set
+  (`server/src/apple/`).
+- The iOS and Mac apps signing in through the browser, with no QR code (`server/src/app-sign-in/`
+  and `web/src/app-sign-in/`). The capabilities say `appSignIn`, which the apps read before they
+  offer it.
+
+The core has no trace of either beyond small extension points it leaves empty: providers, trusted
+origins and cross-site callbacks in `ServerExtensions`, and a page and a resume hook in the web
+app's extensions. The database columns they use (`devices.session_id`, a pairing's challenge and
+platform) are in the core's schema, unused there.
+
+What this directory also adds is who may make an account: with `OPENBOTS_SIGNUP_MODE=invite` only
+the first account and someone with a pending invitation for that address, whichever way they sign
+up, Sign in with Apple included (`server/src/sign-up.ts` and `server/src/plugin.ts`).
+
 ## Billing
 
 Plans, the computer hour allowance, overage and the spending limits are in

@@ -1,6 +1,11 @@
 import { hkdfSync } from 'node:crypto';
 import { apiKey } from '@better-auth/api-key';
-import { betterAuth, type BetterAuthPlugin, type InternalAdapter } from 'better-auth';
+import {
+  betterAuth,
+  type BetterAuthOptions,
+  type BetterAuthPlugin,
+  type InternalAdapter,
+} from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
@@ -19,7 +24,9 @@ import { recordAudit } from './services/audit.js';
 import { ensureWorkspace, lockWorkspace } from './workspace.js';
 
 // better-auth (plan section 3): email and password, optional GitHub and Google
-// sign-in, cookie sessions, and API keys (U4). Mounted at `/api/auth/*`.
+// sign-in, cookie sessions, and API keys (U4). Mounted at `/api/auth/*`. The
+// managed build adds providers of its own (`socialProviders`: Sign in with
+// Apple) and the endpoints and hooks of its plugins.
 //
 // Organizations (plan section 21): a self-hosted install (OPENBOTS_DEPLOYMENT)
 // is one person's, in one implicit organization. Its first account is the
@@ -164,6 +171,8 @@ export function createAuth({
   limiter,
   rateLimit = true,
   plugins = [],
+  socialProviders = {},
+  trustedOrigins = [],
 }: {
   config: Config;
   db: Db;
@@ -173,6 +182,10 @@ export function createAuth({
   rateLimit?: boolean;
   /** better-auth plugins from the managed build (`ServerExtensions.authPlugins`). */
   plugins?: BetterAuthPlugin[];
+  /** More sign-in providers from the managed build (`ServerExtensions.socialProviders`). */
+  socialProviders?: NonNullable<BetterAuthOptions['socialProviders']>;
+  /** Origins trusted beside the server's own (`ServerExtensions.trustedOrigins`). */
+  trustedOrigins?: readonly string[];
 }): Auth {
   const origin = new URL(config.publicUrl).origin;
   const { github, google } = config.oauth;
@@ -184,7 +197,7 @@ export function createAuth({
     baseURL: config.publicUrl,
     basePath: '/api/auth',
     secret: authSecret(config.masterKey),
-    trustedOrigins: [origin],
+    trustedOrigins: [origin, ...trustedOrigins],
     // better-auth's own queries are the directory's (db/scope.ts).
     database: drizzleAdapter(withScope(db, { directory: true }), {
       provider: 'pg',
@@ -194,6 +207,7 @@ export function createAuth({
     emailAndPassword: { enabled: true },
     account: { encryptOAuthTokens: true },
     socialProviders: {
+      ...socialProviders,
       ...(github && { github }),
       ...(google && { google }),
     },

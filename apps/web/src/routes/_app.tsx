@@ -2,7 +2,7 @@ import { ApiError } from '@openbots/api-client';
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import { meQuery } from '../app/api.js';
 import { loadAuthMode, loadDeployment } from '../app/deployment.js';
-import { isActive } from '../app/extensions.js';
+import { isActive, webExtensions } from '../app/extensions.js';
 import { setupQuery, setupRequired } from '../features/setup/api.js';
 import { Shell } from '../app/shell.js';
 
@@ -13,7 +13,8 @@ import { Shell } from '../app/shell.js';
 // and the first-run wizard (providers, then a first Bot) shows until it is done.
 // On the managed service someone with no active organization, or suspended
 // in theirs, goes to /onboarding, which the managed build fills (plan 21.5);
-// every page under here has one.
+// every page under here has one. A request the managed build keeps while
+// the person signs in goes on where it waits (`resumeAfterSignIn`).
 
 export const Route = createFileRoute('/_app')({
   beforeLoad: async ({ context }) => {
@@ -25,6 +26,10 @@ export const Route = createFileRoute('/_app')({
         loadDeployment(queryClient),
       ]);
       if (!isActive(me)) throw redirect({ to: '/onboarding' });
+      // A request made before this person signed in (the managed build's app
+      // sign-in, from the iOS or Mac app): back to it.
+      const resume = webExtensions().resumeAfterSignIn?.();
+      if (resume) throw redirect({ href: resume });
       if (authMode === 'local') {
         // Cached once: the wizard's last step clears it.
         const setup = await setupRequired(() => queryClient.ensureQueryData(setupQuery));

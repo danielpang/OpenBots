@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Linking, View } from 'react-native';
 import { defaultDeviceName } from '../components/adaptive-layout';
 import { router, useLocalSearchParams } from 'expo-router';
 import Constants from 'expo-constants';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useMobile } from '../api/provider';
+import { APPLE_SIGN_IN_BUILD, CLOUD_URL, useMobile } from '../api/provider';
+import { CloudSignInCancelled, cloudCapabilities, type CloudOffer } from '../api/cloud-sign-in';
 import { parsePairingLink } from '../hosts/pairing';
 import { parseConnectionQr } from '../hosts/connection-qr';
 import { Button, Card, Empty, ErrorNote, Field, Icon, Label, Page } from '../components/ui';
@@ -13,6 +15,86 @@ const cloudUrl =
   typeof Constants.expoConfig?.extra?.cloudUrl === 'string'
     ? Constants.expoConfig.extra.cloudUrl
     : undefined;
+const NOTHING: CloudOffer = { browser: false, apple: false };
+
+/**
+ * What OpenBots Cloud offers here, from its capabilities: sign-in in the
+ * browser, and native Sign in with Apple where this build has the
+ * entitlement and the device can. A server that does not say (self-hosted,
+ * older, offline) offers neither, and the card stays hidden.
+ */
+export function useCloudOffer(cloudUrl: string | null | undefined): CloudOffer {
+  const [offer, setOffer] = useState<CloudOffer>(NOTHING);
+  useEffect(() => {
+    if (!cloudUrl) return;
+    let disposed = false;
+    void (async () => {
+      const server = await cloudCapabilities(cloudUrl);
+      let apple = false;
+      if (server.apple && APPLE_SIGN_IN_BUILD) {
+        apple = await AppleAuthentication.isAvailableAsync().catch(() => false);
+      }
+      if (!disposed) setOffer({ browser: server.browser, apple });
+    })();
+    return () => {
+      disposed = true;
+    };
+  }, [cloudUrl]);
+  return offer;
+}
+
+export function CloudSignInCard() {
+  const mobile = useMobile();
+  const offer = useCloudOffer(CLOUD_URL);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  if (!CLOUD_URL || (!offer.browser && !offer.apple)) return null;
+  async function run(signIn: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await signIn();
+      router.replace('/(tabs)/bots');
+    } catch (cause) {
+      if (!(cause instanceof CloudSignInCancelled)) setError(cause);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card>
+      <Label size={20} weight="600">
+        OpenBots Cloud
+      </Label>
+      <Label muted>
+        {offer.browser
+          ? 'Sign in or create your account in the browser. This device gets its own key, which you can revoke from Devices on the web.'
+          : 'Sign in with Apple. This device gets its own key, which you can revoke from Devices on the web.'}
+      </Label>
+      <ErrorNote error={error} />
+      {offer.browser ? (
+        <Button
+          title="Sign in to OpenBots Cloud"
+          icon="cloud-outline"
+          loading={busy}
+          onPress={() => void run(() => mobile.signInToCloud())}
+        />
+      ) : null}
+      {offer.apple ? (
+        <AppleAuthentication.AppleAuthenticationButton
+          buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+          buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+          cornerRadius={12}
+          style={{ height: 48, opacity: busy ? 0.5 : 1 }}
+          onPress={() => {
+            if (!busy) void run(() => mobile.signInWithApple());
+          }}
+        />
+      ) : null}
+    </Card>
+  );
+}
+
 export function WelcomeScreen() {
   const [, requestCameraPermission, getCameraPermission] = useCameraPermissions();
   const [requestingCamera, setRequestingCamera] = useState(false);
@@ -74,6 +156,7 @@ export function WelcomeScreen() {
           Welcome to OpenBots. Connect to OpenBots on your computer or your server.
         </Label>
       </View>
+      <CloudSignInCard />
       <Card>
         <Label size={20} weight="600">
           Pair your device

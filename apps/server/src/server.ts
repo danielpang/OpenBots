@@ -110,12 +110,15 @@ export async function runServer(extensions: ServerExtensions = {}): Promise<void
       'REDIS_URL is unset: queues and events stay inside this process',
     );
   }
+  const context = { config, db, logger, infra };
   const auth = createAuth({
     config,
     db,
     logger,
     limiter: infra.limiter,
-    plugins: extensions.authPlugins?.({ config, db, logger, infra }) ?? [],
+    plugins: extensions.authPlugins?.(context) ?? [],
+    socialProviders: extensions.socialProviders?.(context) ?? {},
+    trustedOrigins: extensions.trustedOrigins ?? [],
   });
   const deps: AppDeps = { config, db, logger, infra, auth, extensions };
   const stops: (() => Promise<void>)[] = [];

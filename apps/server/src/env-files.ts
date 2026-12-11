@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 // started with, and `docker inspect` shows the container's, so a value read
 // from a file is in neither. docker/entrypoint.sh turns these variables into
 // such files before it starts the server, so its list must match this one
-// (env-files.test.ts checks).
+// and the managed build's after it (env-files.test.ts checks).
 
 export const SECRET_ENV_VARS = [
   'OPENBOTS_MASTER_KEY',
@@ -32,6 +32,13 @@ export const SECRET_ENV_VARS = [
   'OPENBOTS_S3_ACCESS_KEY_ID',
   'OPENBOTS_S3_SECRET_ACCESS_KEY',
 ] as const;
+
+/**
+ * Secrets only the managed build (ee/server) reads, each with
+ * `secretFromEnv`: Sign in with Apple's key. docker/entrypoint.sh, which
+ * both builds' images run, files them too, after the core's.
+ */
+export const MANAGED_SECRET_ENV_VARS = ['APPLE_PRIVATE_KEY'] as const;
 
 export interface ResolvedEnv {
   /** The environment with every NAME_FILE read into NAME. */
@@ -76,7 +83,7 @@ export function resolveSecretFiles(
 
 /** One secret, from NAME or NAME_FILE (for CLIs that need just one, such as migrate-cli). */
 export function secretFromEnv(
-  name: (typeof SECRET_ENV_VARS)[number],
+  name: (typeof SECRET_ENV_VARS)[number] | (typeof MANAGED_SECRET_ENV_VARS)[number],
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   return resolveSecretFiles(env, [name]).env[name] || undefined;

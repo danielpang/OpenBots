@@ -5,7 +5,9 @@ import { folderConnectorsOn } from '../services/connectors.js';
 import { RELAY_PROTOCOL_VERSION, serverVersion } from '../version.js';
 
 // What this install has turned on, for clients deciding what to show before
-// sign-in (GitHub and Google buttons, U1), whether there is a computer
+// sign-in (GitHub and Google buttons, U1, and what the managed build adds:
+// Sign in with Apple and the apps' sign-in through the browser,
+// `ServerExtensions.capabilities`), whether there is a computer
 // (Phase 4), and what kind of install it is: self-hosted has one owner and no
 // admin screens; managed has organizations, which the managed build adds. `auth` says
 // whether the Mac app signs the owner in itself (routes/local.ts). `version`
@@ -14,7 +16,23 @@ import { RELAY_PROTOCOL_VERSION, serverVersion } from '../version.js';
 
 const CapabilitiesSchema = z
   .object({
-    oauth: z.object({ github: z.boolean(), google: z.boolean() }),
+    oauth: z.object({
+      github: z.boolean(),
+      google: z.boolean(),
+      // Sent by the managed build only (ee/server); absent means no.
+      apple: z.boolean().optional().openapi({
+        description:
+          'Sign in with Apple is configured (the managed service, with APPLE_CLIENT_ID and the rest). Absent on a self-hosted install.',
+      }),
+    }),
+    nativeAppleSignIn: z.boolean().optional().openapi({
+      description:
+        "The iOS app may sign in with Apple natively (the managed service, with APPLE_APP_BUNDLE_ID beside Apple's other settings). Absent on a self-hosted install.",
+    }),
+    appSignIn: z.boolean().optional().openapi({
+      description:
+        'The iOS and Mac apps can sign in through the browser at `/app-sign-in` (the managed service). Absent on a self-hosted install, which the apps reach by pairing or with an address.',
+    }),
     // Optional for the same reason; always sent.
     computer: z.boolean().optional().openapi({
       description: 'A computer provider (Docker or a remote agent) is configured',
@@ -83,9 +101,14 @@ export const capabilityRoutes = createRouter().openapi(
   }),
   (c) => {
     const { oauth, deployment, localToken, customStdio, localEndpoints } = c.var.deps.config;
+    const extra = c.var.deps.extensions?.capabilities?.() ?? {};
     return c.json(
       {
-        oauth: { github: !!oauth.github, google: !!oauth.google },
+        oauth: { ...extra.oauth, github: !!oauth.github, google: !!oauth.google },
+        ...(extra.nativeAppleSignIn !== undefined
+          ? { nativeAppleSignIn: extra.nativeAppleSignIn }
+          : {}),
+        ...(extra.appSignIn !== undefined ? { appSignIn: extra.appSignIn } : {}),
         computer: computerAvailable(c.var.deps),
         deployment,
         customStdio,

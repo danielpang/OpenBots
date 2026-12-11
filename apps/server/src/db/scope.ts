@@ -43,6 +43,9 @@ import type { Db } from './client.js';
 //   openbots_device_workspaces() and openbots_pairing_workspace(); the
 //   device or the code is then read there. `devicesExist` says only whether any
 //   organization has a device or an open pairing (openbots_devices_exist()).
+// - The managed build's app sign-in asks which organization the device
+//   holding a session is in (openbots_session_device_workspace(),
+//   drizzle/0051; ee/server), for a session it has in hand.
 // - `githubInstallationWorkspaces`: which organizations have a connection
 //   to a GitHub App installation, through
 //   openbots_github_installation_workspaces() (drizzle/0029; 0030 holds

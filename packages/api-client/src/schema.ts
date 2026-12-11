@@ -11959,7 +11959,13 @@ export interface components {
       oauth: {
         github: boolean;
         google: boolean;
+        /** @description Sign in with Apple is configured (the managed service, with APPLE_CLIENT_ID and the rest). Absent on a self-hosted install. */
+        apple?: boolean;
       };
+      /** @description The iOS app may sign in with Apple natively (the managed service, with APPLE_APP_BUNDLE_ID beside Apple's other settings). Absent on a self-hosted install. */
+      nativeAppleSignIn?: boolean;
+      /** @description The iOS and Mac apps can sign in through the browser at `/app-sign-in` (the managed service). Absent on a self-hosted install, which the apps reach by pairing or with an address. */
+      appSignIn?: boolean;
       /** @description A computer provider (Docker or a remote agent) is configured */
       computer?: boolean;
       /**

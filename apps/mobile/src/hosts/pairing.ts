@@ -92,6 +92,28 @@ export async function pairHost(
   link: PairingLink,
   options: PairHostOptions,
 ): Promise<{ host: SavedHost; secrets: HostSecrets; setupNeeded: boolean }> {
+  const host: SavedHost = {
+    id: link.host,
+    name: link.name,
+    kind: 'paired',
+    directUrls: link.direct,
+    relayUrl: link.relay,
+    serverPublicKey: link.key,
+  };
+  return pairWithCode(host, link.code, options);
+}
+
+/**
+ * Spends a one-time code for this device's own API key: a QR pairing's at
+ * `POST /api/v1/devices/pair`, or, with the PKCE verifier (`codeVerifier`),
+ * an OpenBots Cloud sign-in's from the browser at the managed server's
+ * `POST /api/v1/app-sign-in/pair`.
+ */
+export async function pairWithCode(
+  host: SavedHost,
+  code: string,
+  options: PairHostOptions & { codeVerifier?: string },
+): Promise<{ host: SavedHost; secrets: HostSecrets; setupNeeded: boolean }> {
   if (!options.deviceName.trim() || options.deviceName.trim().length > 100)
     throw new Error('Enter a device name (up to 100 characters)');
   const device = generateDeviceKey();
@@ -102,28 +124,29 @@ export async function pairHost(
     devicePrivateKey: base64urlEncode(device.privateKey),
     pushKey: base64urlEncode(pushKey),
   };
-  const host: SavedHost = {
-    id: link.host,
-    name: link.name,
-    kind: 'paired',
-    directUrls: link.direct,
-    relayUrl: link.relay,
-    serverPublicKey: link.key,
-  };
   const transport = await connectHost(host, secrets, { ...options, pairing: true });
   try {
-    const response = await transport.fetch('/api/v1/devices/pair', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        code: link.code,
-        name: options.deviceName.trim(),
-        platform: 'ios',
-        publicKey: base64urlEncode(device.publicKey),
-        pushKey: secrets.pushKey,
-        ...(options.ownerName?.trim() ? { ownerName: options.ownerName.trim() } : {}),
-      }),
-    });
+    const fields = {
+      code,
+      name: options.deviceName.trim(),
+      platform: 'ios',
+      publicKey: base64urlEncode(device.publicKey),
+      pushKey: secrets.pushKey,
+    };
+    const response = options.codeVerifier
+      ? await transport.fetch('/api/v1/app-sign-in/pair', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...fields, codeVerifier: options.codeVerifier }),
+        })
+      : await transport.fetch('/api/v1/devices/pair', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            ...fields,
+            ...(options.ownerName?.trim() ? { ownerName: options.ownerName.trim() } : {}),
+          }),
+        });
     const result = (await response.json()) as {
       key?: string;
       device?: { id: string };

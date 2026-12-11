@@ -190,6 +190,79 @@ The hosted service bills seats and computer hours through Stripe (`STRIPE_*` and
 up). A self-hosted install has no billing and leaves them empty: every computer start and run goes
 ahead as before.
 
+### Sign-in providers
+
+People sign in with an email and a password. GitHub and Google sign-in are each off until their
+settings are set, and a provider that is off shows nowhere: no button on the web, nothing in
+`/api/v1/capabilities`, and nothing in the apps.
+
+- GitHub: `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, with the callback
+  `<OPENBOTS_PUBLIC_URL>/api/auth/callback/github`.
+- Google: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, with the callback
+  `<OPENBOTS_PUBLIC_URL>/api/auth/callback/google`.
+
+Sign in with Apple belongs to the managed service (the `ee/` directory, under its own license).
+A self-hosted install has no Apple sign-in, ignores the `APPLE_` settings, and says nothing about
+Apple in `/api/v1/capabilities`. On the managed service it takes all four of `APPLE_CLIENT_ID`,
+`APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`, and the server refuses to start with only
+some of them. `APPLE_APP_BUNDLE_ID` adds native Sign in with Apple in the iOS app, and needs the
+other four.
+
+A self-hosted install still has one account: whichever provider makes the first account, it is the
+owner, and every later sign-up is refused. On the managed service, `OPENBOTS_SIGNUP_MODE` decides
+who may make an account, for every provider alike: with `invite`, only the very first account and
+someone who brings an invitation for that address.
+
+#### Setting up Sign in with Apple (managed service)
+
+This is for the managed build only. In the Apple developer account (Certificates, Identifiers and Profiles):
+
+1. On the App ID of the web service, or a new one, turn on the Sign in with Apple capability. For
+   native sign-in in the iOS app, turn it on for the app's own App ID too (its bundle ID is
+   `OPENBOTS_IOS_BUNDLE_ID`, `dev.openbots.mobile` by default), and group the two as one primary
+   App ID so a person is the same Apple user on both.
+2. Make a Services ID (for example `com.example.openbots.web`). That is `APPLE_CLIENT_ID`. Turn on
+   Sign in with Apple for it, choose the primary App ID, add the server's domain (the host of
+   `OPENBOTS_PUBLIC_URL`, with no scheme) and the Return URL
+   `<OPENBOTS_PUBLIC_URL>/api/auth/callback/apple`. Apple needs https and a public domain; it does
+   not accept localhost.
+3. Make a key with Sign in with Apple turned on, for the same primary App ID, and download its
+   `.p8` file (Apple lets you download it once). Its Key ID is `APPLE_KEY_ID`; the account's Team
+   ID (top right of the developer account) is `APPLE_TEAM_ID`; the file's text is
+   `APPLE_PRIVATE_KEY`, on one line with `\n` for each line break, or as `APPLE_PRIVATE_KEY_FILE`.
+4. For native sign-in, set `APPLE_APP_BUNDLE_ID` to the iOS app's bundle ID, and build the app with
+   `OPENBOTS_IOS_APPLE_SIGN_IN=1` ([apps/mobile/README.md](../apps/mobile/README.md)).
+5. If Apple's private email relay will send mail to people (invitations, codes), register the
+   sending domain under Sign in with Apple for Email Communication, or that mail does not arrive.
+
+The server makes the client secret Apple asks for from the key itself, and makes a new one before
+it ends, so nothing needs renewing by hand. It checks an ID token from the iOS app against Apple's
+published keys, its issuer, the Services ID or the bundle ID, an age of an hour at most and the
+nonce the app made. A person who hides their email from Apple signs in with an address under
+`privaterelay.appleid.com`, which does not match an invitation sent to their real address, so on
+an invite-only service they sign up with email, GitHub or Google and can add Apple later.
+
+### App sign-in (managed service)
+
+App sign-in belongs to the managed service (the `ee/` directory, under its own license). A
+self-hosted install does not offer it: it has no `/app-sign-in` page and no app sign-in routes,
+and the apps reach it by pairing or by its address, as before. The apps offer the browser sign-in
+only to a server that reports `appSignIn` in `/api/v1/capabilities`.
+
+On the managed service the iOS and Mac apps sign in through the browser, with no QR code: the
+OpenBots Cloud choice in each app does this. The app opens `<server>/app-sign-in` with a
+PKCE challenge; the person signs in or up there and confirms; the browser goes back to the app
+with a one-time code (5 minutes, once), and only the app's own verifier turns that code into a
+credential. The iOS app gets a device key, as a paired phone does. The Mac app gets a session, so
+the web app it shows works as it does in a browser. Either way the app is listed in Settings >
+Devices, where revoking it signs it out at once; signing out in the app, or the Mac's session
+ending, revokes it too. The apps take the server from their build (`OPENBOTS_CLOUD_URL` for the
+Mac, `EXPO_PUBLIC_OPENBOTS_CLOUD_URL` for iOS). The managed server needs no setting for this.
+
+The Mac's session is a full web session: it can do what the person can do in a browser, including
+making API keys and pairing other devices, and revoking the Mac does not revoke the keys and
+devices it made.
+
 ### Shared Artifacts
 
 Sharing an Artifact with the organization or making it public, and opening one in a browser, is
@@ -539,7 +612,8 @@ Each secret setting (`OPENBOTS_MASTER_KEY`, `OPENBOTS_MASTER_KEY_PREVIOUS`, `DAT
 `REDIS_URL`, the provider API keys, the OAuth client secrets, `OPENBOTS_COMPUTER_AGENT_TOKEN`,
 `OPENBOTS_METRICS_TOKEN`, `OPENBOTS_ARTIFACT_EDGE_SECRET` and the object storage keys
 `OPENBOTS_S3_ACCESS_KEY_ID` and `OPENBOTS_S3_SECRET_ACCESS_KEY`) can be given as `NAME_FILE` instead: the path of a file holding the value,
-such as a Docker or Kubernetes secret. Set one or the other, not both.
+such as a Docker or Kubernetes secret. Set one or the other, not both. The managed build reads its
+own `APPLE_PRIVATE_KEY` the same way.
 
 The compose stack does this itself: its entrypoint moves the secrets from `.env` into private
 in-memory files (`/run/openbots`) before the server starts, so the server's process environment
@@ -765,7 +839,8 @@ Before a release, also run the
 The OpenBots core is under [Apache License 2.0](../LICENSE). You may use,
 modify, self-host, host for others, and sell setup or support services.
 
-The `ee/` directory (organizations, billing and subscriptions) is proprietary
+The `ee/` directory (organizations, billing and subscriptions, Sign in with Apple and app sign-in
+through the browser) is proprietary
 under [ee/LICENSE](../ee/LICENSE). The mobile app source is visible for review,
 but all rights are reserved under [apps/mobile/LICENSE](../apps/mobile/LICENSE).
 Copying, modifying, building, distributing or publishing it requires written permission.

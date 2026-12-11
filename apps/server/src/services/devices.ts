@@ -5,7 +5,7 @@ import { findInstallOwner, type Auth } from '../auth.js';
 import type { Config } from '../config.js';
 import type { AppDeps, RelayLink } from '../context.js';
 import { schema, type Db } from '../db/client.js';
-import { announceApiKeyRevoked } from '../api-key-events.js';
+import { announceApiKeyRevoked, announceSessionRevoked } from '../api-key-events.js';
 import {
   asDirectory,
   deviceWorkspaces,
@@ -190,6 +190,14 @@ export interface CreatePairingInput {
    * seconds (relay/link.ts).
    */
   relay?: Pick<RelayLink, 'wake'>;
+  /**
+   * A PKCE challenge stored with the pairing, and with it the app the code
+   * is for: the managed build's app sign-in (ee/server). Such a pairing is
+   * spent only by a caller whose `accept` takes it (`spendPairing`), never
+   * by a QR code's `POST /devices/pair`.
+   */
+  codeChallenge?: string;
+  appPlatform?: 'ios' | 'desktop';
 }
 
 /**
@@ -252,6 +260,8 @@ export async function createPairing(input: CreatePairingInput): Promise<CreatedP
           createsOwner,
           expiresAt,
           createdBy,
+          codeChallenge: input.codeChallenge ?? null,
+          appPlatform: input.codeChallenge ? (input.appPlatform ?? null) : null,
         })
         .returning();
       return row!;
@@ -306,6 +316,8 @@ export interface CompletePairingInput {
    * through the tunnel; `publicKey` must equal it.
    */
   handshakeKey?: Uint8Array;
+  /** Which pairings this caller may spend (`spendPairing`); a plain one only by default. */
+  accept?: (pairing: PairingRow) => boolean;
 }
 
 /**
@@ -314,7 +326,7 @@ export interface CompletePairingInput {
  * and its API key. The key is in the answer and nowhere else.
  */
 export async function completePairing(input: CompletePairingInput): Promise<PairResult> {
-  const { db, auth, config, infra, body, handshakeKey } = input;
+  const { db, auth, config, infra, body, handshakeKey, accept } = input;
   const code = fromBase64url(body.code, PAIRING_CODE_BYTES);
   if (!code) throw pairingInvalid();
   const publicKey = fromBase64url(body.publicKey, DEVICE_KEY_BYTES);
@@ -324,38 +336,12 @@ export async function completePairing(input: CompletePairingInput): Promise<Pair
   }
   if (handshakeKey && !sameBytes(handshakeKey, publicKey)) throw pairingKeyMismatch();
 
-  const hash = pairingCodeHash(code);
-  const workspaceId = await pairingWorkspace(db, hash);
-  if (!workspaceId) throw pairingInvalid();
-
-  // Every check that can refuse, then the code is spent, so whatever happens next it works once.
-  const pairing = await inWorkspace(workspaceId, () =>
-    db.transaction(async (tx) => {
-      const [found] = await tx
-        .select({
-          row: schema.devicePairings,
-          live: sql<boolean>`${schema.devicePairings.expiresAt} > now()`,
-        })
-        .from(schema.devicePairings)
-        .where(eq(schema.devicePairings.codeHash, hash));
-      const row = found?.row;
-      if (!row || !sameBytes(row.codeHash, hash) || row.usedAt !== null || !found.live) {
-        throw pairingInvalid();
-      }
-      // An owner suspended or removed since the link was made pairs nothing.
-      if (row.ownerId && !(await ownerActive(tx, { ownerId: row.ownerId, workspaceId }))) {
-        throw pairingInvalid();
-      }
-      if (await deviceKeyTaken(tx, workspaceId, publicKey)) throw devicePaired();
-      const [spent] = await tx
-        .update(schema.devicePairings)
-        .set({ usedAt: sql`now()` })
-        .where(and(eq(schema.devicePairings.id, row.id), isNull(schema.devicePairings.usedAt)))
-        .returning();
-      if (!spent) throw pairingInvalid();
-      return spent;
-    }),
-  );
+  const { workspaceId, pairing } = await spendPairing(db, code, {
+    ...(accept ? { accept } : {}),
+    check: async (tx, ws) => {
+      if (await deviceKeyTaken(tx, ws, publicKey)) throw devicePaired();
+    },
+  });
 
   let ownerId: string | null = null;
   let createdOwner = false;
@@ -469,6 +455,66 @@ export async function completePairing(input: CompletePairingInput): Promise<Pair
   };
 }
 
+/** A pairing nothing but a QR code or `openbots pair` made: it carries no challenge. */
+export const plainPairing = (pairing: PairingRow) => pairing.codeChallenge === null;
+
+/**
+ * Spends a pairing code once: every check that can refuse runs first (the
+ * code is live and unspent, the caller may spend this kind of pairing, its
+ * owner is still an active member, and the caller's own `check`), then the
+ * code is marked used with a conditional update, so two callers racing for
+ * one code cannot both win. Every refusal of the code is the same 401
+ * PAIRING_INVALID. `accept` says which pairings the caller may spend: by
+ * default only a plain one (`plainPairing`); a pairing with a challenge is
+ * the managed build's app sign-in, which spends it with its own `accept`.
+ * A pairing `accept` refuses stays unspent (the route has already counted
+ * the try against the code's limit).
+ */
+export async function spendPairing(
+  db: Db,
+  code: Uint8Array,
+  options: {
+    accept?: (pairing: PairingRow) => boolean;
+    check?: (tx: Db, workspaceId: string) => Promise<void>;
+  } = {},
+): Promise<{ workspaceId: string; pairing: PairingRow }> {
+  const accept = options.accept ?? plainPairing;
+  const hash = pairingCodeHash(code);
+  const workspaceId = await pairingWorkspace(db, hash);
+  if (!workspaceId) throw pairingInvalid();
+
+  // Every check that can refuse, then the code is spent, so whatever happens next it works once.
+  const pairing = await inWorkspace(workspaceId, () =>
+    db.transaction(async (tx) => {
+      const [found] = await tx
+        .select({
+          row: schema.devicePairings,
+          live: sql<boolean>`${schema.devicePairings.expiresAt} > now()`,
+        })
+        .from(schema.devicePairings)
+        .where(eq(schema.devicePairings.codeHash, hash));
+      const row = found?.row;
+      if (!row || !sameBytes(row.codeHash, hash) || row.usedAt !== null || !found.live) {
+        throw pairingInvalid();
+      }
+      if (!accept(row)) throw pairingInvalid();
+      // An owner suspended or removed since the link was made pairs nothing.
+      if (row.ownerId && !(await ownerActive(tx, { ownerId: row.ownerId, workspaceId }))) {
+        throw pairingInvalid();
+      }
+      await options.check?.(tx, workspaceId);
+      const [spent] = await tx
+        .update(schema.devicePairings)
+        .set({ usedAt: sql`now()` })
+        .where(and(eq(schema.devicePairings.id, row.id), isNull(schema.devicePairings.usedAt)))
+        .returning();
+      if (!spent) throw pairingInvalid();
+      return spent;
+    }),
+  );
+  return { workspaceId, pairing };
+}
+
 const devicePaired = () =>
   new DomainError(409, 'DEVICE_ALREADY_PAIRED', 'This device is paired already');
 
@@ -494,7 +540,7 @@ async function deviceKeyTaken(db: Db, workspaceId: string, publicKey: Uint8Array
  * and the documented "the code is not spent" holds for a refusal. Each step
  * is tried whatever the others do.
  */
-async function undoPairing(
+export async function undoPairing(
   db: Db,
   undo: {
     workspaceId: string;
@@ -584,9 +630,11 @@ async function ownDevice(db: Db, { workspaceId, ownerId }: DeviceOwner, deviceId
  * update, so whatever fails after, nothing can push to it or open a tunnel
  * as it. `device.revoked` goes out then, for the relay adapters to close its
  * streams. Its API key is deleted next, and the API instances are told to
- * close the sockets it opened (api-key-events.ts). Should that delete fail,
- * the row keeps the key's id, and a second `DELETE /devices/{id}` (or
- * `openbots devices revoke`) finishes it rather than answering 404.
+ * close the sockets it opened (api-key-events.ts). A Mac signed in through
+ * the browser holds a session instead, which is deleted the same way. Should
+ * that delete fail, the row keeps the key's (or session's) id, and a second
+ * `DELETE /devices/{id}` (or `openbots devices revoke`) finishes it rather
+ * than answering 404.
  */
 export async function revokeDevice(
   deps: Pick<AppDeps, 'db'> & { infra: Pick<Infra, 'bus'> },
@@ -628,6 +676,22 @@ export async function revokeDevice(
         );
       }
     }
+    if (device.sessionId) {
+      const sessionId = device.sessionId;
+      // A Mac signed in through the browser holds a session, not a key (the
+      // managed build's app sign-in, ee/server; never on a self-hosted
+      // install). Sessions are the directory's (db/scope.ts).
+      await asDirectory(() =>
+        db
+          .delete(schema.sessions)
+          .where(and(eq(schema.sessions.id, sessionId), eq(schema.sessions.userId, owner.ownerId))),
+      );
+      await db
+        .update(schema.devices)
+        .set({ sessionId: null })
+        .where(eq(schema.devices.id, device.id));
+      await announceSessionRevoked(infra.bus, sessionId);
+    }
     if (device.apiKeyId) {
       const keyId = device.apiKeyId;
       // API keys are the directory's (db/scope.ts).
@@ -646,7 +710,10 @@ export async function revokeDevice(
   });
 }
 
-/** The owner's device to revoke: an unrevoked one, or one whose revocation did not delete its key. */
+/**
+ * The owner's device to revoke: an unrevoked one, or one whose revocation
+ * did not delete its key or session.
+ */
 async function revocableDevice(db: Db, { workspaceId, ownerId }: DeviceOwner, deviceId: string) {
   const [row] = await db
     .select()
@@ -656,7 +723,11 @@ async function revocableDevice(db: Db, { workspaceId, ownerId }: DeviceOwner, de
         eq(schema.devices.id, deviceId),
         eq(schema.devices.workspaceId, workspaceId),
         eq(schema.devices.ownerId, ownerId),
-        or(isNull(schema.devices.revokedAt), isNotNull(schema.devices.apiKeyId)),
+        or(
+          isNull(schema.devices.revokedAt),
+          isNotNull(schema.devices.apiKeyId),
+          isNotNull(schema.devices.sessionId),
+        ),
       ),
     );
   if (!row) throw notFound('No such device');
@@ -947,6 +1018,7 @@ export const DEVICE_KEY_RULES: readonly DeviceKeyRule[] = [
   { method: 'PATCH', path: /^\/providers\/[^/]+$/, when: beyond('name', 'smallModelId') },
   // The managed build's (ee/server); a self-hosted install answers 404 there anyway.
   { method: 'POST', path: /^\/organization\/invitations$/ },
+  { method: 'POST', path: /^\/app-sign-in\/codes$/ },
 ];
 
 /** The rule for a request, by method and its path under `/api/v1`, if any. */

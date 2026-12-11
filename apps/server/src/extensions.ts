@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
-import type { BetterAuthPlugin } from 'better-auth';
+import type { BetterAuthOptions, BetterAuthPlugin } from 'better-auth';
 import type { Config } from './config.js';
 import type { AppEnv } from './context.js';
 import type { Db } from './db/client.js';
@@ -73,6 +73,18 @@ export interface ComputerWorkRefusal {
   message: string;
 }
 
+/**
+ * What the extension adds to `GET /capabilities`, for clients deciding what
+ * to show: a sign-in provider (`oauth.apple`), the iOS app's native Sign in
+ * with Apple, and the iOS and Mac apps signing in through the browser. The
+ * core sends none of these itself.
+ */
+export interface ExtensionCapabilities {
+  oauth?: { apple?: boolean };
+  nativeAppleSignIn?: boolean;
+  appSignIn?: boolean;
+}
+
 export interface ServerExtensions {
   /**
    * The extension manages organizations: creating them, invitations and
@@ -88,6 +100,26 @@ export interface ServerExtensions {
   requireVerifiedEmail?: boolean;
   /** better-auth plugins added after the core's; they may bring database hooks. */
   authPlugins?(context: ExtensionContext): BetterAuthPlugin[];
+  /**
+   * better-auth social providers beside the core's GitHub and Google, by
+   * their id (the managed build's Sign in with Apple). Asked once, at start.
+   */
+  socialProviders?(context: ExtensionContext): NonNullable<BetterAuthOptions['socialProviders']>;
+  /** Origins better-auth trusts beside the server's own: a provider answering from its own. */
+  trustedOrigins?: readonly string[];
+  /**
+   * POST paths the cross-origin guard (app.ts) lets through with another
+   * site's cookie: only a provider's form_post callback, which better-auth
+   * turns into a redirect to its GET callback, where its state is checked.
+   */
+  crossSitePosts?: readonly string[];
+  /** More of `GET /capabilities` (ExtensionCapabilities). */
+  capabilities?(): ExtensionCapabilities;
+  /**
+   * Called for each request authenticated with a session (not an API key),
+   * once its account is found. A throw is ignored.
+   */
+  sessionUsed?(session: { id: string; userId: string }, db: Db): void | Promise<void>;
   /** Mounts more routes on the app, before the SPA fallback. */
   routes?(app: OpenAPIHono<AppEnv>): void;
   /** Hides secrets in a request path before it is logged, as webhook tokens are. */

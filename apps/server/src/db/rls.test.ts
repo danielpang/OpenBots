@@ -261,6 +261,13 @@ describe('row-level security between organizations', () => {
     expect(await deviceWorkspaces(t.deps.db, Buffer.alloc(32, 9))).toEqual([]);
     expect(await pairingWorkspace(t.deps.db, hash)).toBe(orgA);
     expect(await pairingWorkspace(t.deps.db, Buffer.alloc(32, 9))).toBeNull();
+    // The managed build's app sign-in asks this one (ee/server).
+    const sessionDevice = rowsOf<{ id: string | null }>(
+      await t.deps.db.execute(
+        sql`select openbots_session_device_workspace(${'00000000-0000-4000-8000-000000000000'}::uuid) as id`,
+      ),
+    );
+    expect(sessionDevice).toEqual([{ id: null }]);
     expect(await devicesExist(t.deps.db)).toBe(true);
     // In organization A, B's device is out of reach too.
     const inA = await inWorkspace(orgA, () =>
@@ -283,6 +290,7 @@ describe('row-level security between organizations', () => {
       'openbots_devices_exist',
       'openbots_github_installation_workspaces',
       'openbots_pairing_workspace',
+      'openbots_session_device_workspace',
     ];
     const functions = rowsOf<{ name: string; definer: boolean; owner: string }>(
       await t.db.execute(sql`
