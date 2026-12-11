@@ -26,9 +26,9 @@ Rules for code here:
   better-auth's organization plugin on the core's tables, roles, invitations,
   email verification and invite email through Resend, and the
   `/api/v1/organizations`, `/api/v1/organization` and `/api/v1/invitations`
-  routes, and billing (`src/billing/`: plans, computer hours, spending
-  limits, Stripe, the `/api/v1/billing` routes). Its image is
-  `server/Dockerfile`.
+  routes, billing (`src/billing/`: plans, computer hours, spending
+  limits, Stripe, the `/api/v1/billing` routes) and the waitlist
+  (`src/waitlist/`). Its image is `server/Dockerfile`.
 - `web` (`@openbots/ee-web`): the managed web app. `src/main.tsx` starts the
   core web app (`startWeb` from `@openbots/web/start`) with onboarding, the
   organization switcher and the organization's settings, Billing included.
@@ -42,7 +42,7 @@ See section 21 of [docs/plans/TECHNICAL_PLAN.md](../docs/plans/TECHNICAL_PLAN.md
 
 ```sh
 pnpm build
-OPENBOTS_DEPLOYMENT=managed OPENBOTS_SIGNUP_MODE=open OPENBOTS_DEV_LOG_EMAIL_LINKS=1 \
+OPENBOTS_DEPLOYMENT=managed OPENBOTS_DEV_LOG_EMAIL_LINKS=1 \
   node ee/server/dist/main.js
 ```
 
@@ -69,9 +69,63 @@ origins and cross-site callbacks in `ServerExtensions`, and a page and a resume 
 app's extensions. The database columns they use (`devices.session_id`, a pairing's challenge and
 platform) are in the core's schema, unused there.
 
-What this directory also adds is who may make an account: with `OPENBOTS_SIGNUP_MODE=invite` only
-the first account and someone with a pending invitation for that address, whichever way they sign
-up, Sign in with Apple included (`server/src/sign-up.ts` and `server/src/plugin.ts`).
+Anyone may make an account, whichever way they sign up, Sign in with Apple in the iOS app
+included (`server/src/sign-up.ts` and `server/src/plugin.ts`). `OPENBOTS_SIGNUP_MODE` is not read.
+An invitation to an organization is still for its address only: someone else who has the link
+can neither see nor accept it, and a GitHub or Google sign-up from the link joins only when the
+provider verified the invited address. Who may then set up Bots is the [waitlist](#waitlist)'s
+to say.
+
+## Waitlist
+
+While a PostHog feature flag is on for a person, they are held: they can sign up, sign in and
+sign out, and they see that they are on the waitlist, but they cannot set up Bots
+(`server/src/waitlist/`). The server enforces it, not only the apps. Every request a held
+account makes with a session or an API key answers 403 `WAITLISTED`, except `GET /api/v1/me`
+(which says `waitlisted: true`), reading and accepting a teammate's invitation
+(`/api/v1/invitations/{id}`), and better-auth's sign-in, sign-out and profile endpoints under
+`/api/auth`. So a held account cannot make an organization or a Bot, start a computer, start a
+trial or a plan, make an API key or pair a device. A route added later is closed to a held
+account until it is listed in `HELD_ALLOWED`.
+
+Who is held:
+
+- A person is let in the first time the flag is off for them, or when they join an organization
+  through a teammate's invitation. That is stored (`users.admitted_at`), and someone let in is
+  never held again, whatever the flag says later.
+- Everyone who had an account before the waitlist shipped was let in by its migration.
+- While PostHog does not answer, or answers with an error, a person not yet let in is held and
+  nothing is stored. A held answer is kept in memory for a minute, so not every request asks.
+- Without `OPENBOTS_WAITLIST_POSTHOG_KEY` there is no waitlist: nobody is held, and everyone seen
+  is stored as let in, so turning the waitlist on later locks out nobody already using the
+  service.
+
+PostHog is asked with `POST <host>/flags?v=2` and is sent the project key, the flag's key and the
+person's OpenBots user id as `distinct_id`, nothing else: no email, name or organization.
+
+| Variable                         | Default                    | What                                                                                                                          |
+| -------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `OPENBOTS_WAITLIST_POSTHOG_KEY`  | none                       | The PostHog project API key (`phc_...`), a secret (or `OPENBOTS_WAITLIST_POSTHOG_KEY_FILE`). Without it there is no waitlist. |
+| `OPENBOTS_WAITLIST_POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog's address: `https://eu.i.posthog.com` for the EU cloud.                                                               |
+| `OPENBOTS_WAITLIST_FLAG`         | `cloud-waitlist`           | The flag's key. On for a person holds them.                                                                                   |
+
+To make the flag in PostHog: Feature flags, New feature flag, key `cloud-waitlist` (or the one
+you set), served to all users at the rollout you want held (100% holds every new account),
+then save it with the flag enabled. To let new people in, lower the rollout (0% lets everyone
+in) rather than disabling or deleting the flag: the server reads a flag it cannot find as no
+answer, and holds everyone not yet let in. Release conditions can only use the person's id,
+since that is all the server sends; to let one person in through PostHog, add a condition on
+their `distinct_id` (their OpenBots user id) with the flag off for it.
+
+To let one person in without PostHog, by their user id or email, in the managed server image:
+
+```sh
+openbots waitlist admit person@example.com
+# or, from the repository
+DATABASE_URL=... OPENBOTS_MASTER_KEY=... pnpm --filter @openbots/ee-server waitlist admit <user id>
+```
+
+Their next request goes through, on every server.
 
 ## Billing
 

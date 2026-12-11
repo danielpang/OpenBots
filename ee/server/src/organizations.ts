@@ -8,6 +8,7 @@ import { lockOrganization, organizationSlug, type Role } from '@openbots/server/
 import { can } from './access.js';
 import { errorText, sendInviteEmail, type EmailOptions } from './email.js';
 import { INVITATION_DAYS, PENDING_INVITATIONS } from './plugin.js';
+import { admitAccount } from './waitlist/store.js';
 import { asDirectory, inWorkspace } from '@openbots/server/db/scope';
 
 // Organizations, members and invitations on the managed service (plan
@@ -597,6 +598,8 @@ async function accept(
     },
     { role: invite.role },
   );
+  // Joined through a teammate's invitation: never on the waitlist.
+  await admitAccount(deps.db, account.id);
   if (!already) await seatsChanged(deps, invite.workspaceId);
   return invite.workspaceId;
 }

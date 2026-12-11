@@ -10,7 +10,10 @@ import type { ComponentType } from 'react';
 export type Me = components['schemas']['Me'];
 export type Role = NonNullable<Me['role']>;
 
-/** The caller with an active organization they are not suspended in. */
+/**
+ * The caller with an active organization they are not suspended in, and not
+ * on the managed service's waitlist (`waitlisted`, which only it sends).
+ */
 export type ActiveMe = Me & {
   role: Role;
   workspace: NonNullable<Me['workspace']>;
@@ -18,7 +21,11 @@ export type ActiveMe = Me & {
 };
 
 export const isActive = (me: Me): me is ActiveMe =>
-  me.role !== null && me.workspace !== null && !me.workspace.suspended && me.limits !== null;
+  me.role !== null &&
+  me.workspace !== null &&
+  !me.workspace.suspended &&
+  me.limits !== null &&
+  me.waitlisted !== true;
 
 /** Owners and admins manage the organization (or a self-hosted owner, the install). */
 export const isAdmin = (role: Me['role'] | undefined) => role === 'owner' || role === 'admin';
@@ -49,7 +56,7 @@ export interface WebExtensions {
   settingsTabs?: SettingsTab[];
   /**
    * `/onboarding`: shown to someone signed in with no active organization,
-   * or suspended in theirs, and to anyone arriving with an invite
+   * suspended in theirs or on the waitlist, and to anyone arriving with an invite
    * (`?invite=<id>`), after they sign in or sign up.
    */
   Onboarding?: ComponentType<{ me: Me; invite?: string }>;

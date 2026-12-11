@@ -11,11 +11,13 @@ import { appleExtensions, appleFromEnv, type AppleSignInConfig } from './apple/i
 import type { AppleProviderOptions } from './apple/provider.js';
 import { appSignInExtensions } from './app-sign-in/index.js';
 import { composeExtensions } from './compose.js';
+import { waitlistExtensions, waitlistFromEnv, type WaitlistConfig } from './waitlist/index.js';
+import type { WaitlistOptions } from './waitlist/index.js';
 
 // The managed service's server (plan 21.5): the core server with the
 // organization plugin, its policy, the organization routes, billing, Sign in
-// with Apple, the apps' sign-in through the browser and the managed web
-// build. The core never imports this; `main.ts` here starts the core with it.
+// with Apple, the apps' sign-in through the browser, the waitlist and the
+// managed web build. The core never imports this; `main.ts` here starts the core with it.
 
 export { organizationRoutes } from './routes.js';
 export { managedPolicyPlugin, organizationPlugin } from './plugin.js';
@@ -26,6 +28,13 @@ export { createBilling, type Billing, type BillingConfig } from './billing/servi
 export { appleExtensions, appleFromEnv, type AppleSignInConfig } from './apple/index.js';
 export { appSignInExtensions } from './app-sign-in/index.js';
 export { composeExtensions } from './compose.js';
+export {
+  admitAccount,
+  createWaitlist,
+  waitlistExtensions,
+  waitlistFromEnv,
+  type WaitlistConfig,
+} from './waitlist/index.js';
 
 /** `ee/web/dist`, from both `src/` and `dist/`. */
 export const MANAGED_WEB_DIST = fileURLToPath(new URL('../../web/dist', import.meta.url));
@@ -41,6 +50,10 @@ export interface ManagedOptions {
   apple?: AppleSignInConfig | null;
   /** Apple's signing keys and the clock, for tests (apple/provider.ts). */
   appleOptions?: AppleProviderOptions;
+  /** The waitlist's settings; from the environment by default (`waitlistFromEnv`). */
+  waitlist?: WaitlistConfig | null;
+  /** PostHog's fetch and the clock, for tests (waitlist/index.ts). */
+  waitlistOptions?: WaitlistOptions;
 }
 
 /** Reads RESEND_API_KEY, OPENBOTS_EMAIL_FROM and OPENBOTS_DEV_LOG_EMAIL_LINKS. */
@@ -64,6 +77,8 @@ export function managedExtensions({
   billing: billingConfig = billingFromEnv(process.env, email),
   apple = appleFromEnv(),
   appleOptions,
+  waitlist = waitlistFromEnv(),
+  waitlistOptions,
 }: ManagedOptions = {}): ServerExtensions {
   const billing = createBilling(billingConfig);
   const managed: ServerExtensions = {
@@ -103,5 +118,7 @@ export function managedExtensions({
     managed,
     appleExtensions(apple ?? undefined, appleOptions),
     appSignInExtensions(),
+    // Anyone may sign up; the waitlist holds new accounts while its flag is on.
+    waitlistExtensions(waitlist ?? undefined, waitlistOptions),
   );
 }

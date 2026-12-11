@@ -11,8 +11,8 @@ import { Shell } from '../app/shell.js';
 // whether anything about admins, members or the audit log shows, and its auth
 // mode: with `local` the Mac app signs the owner in, so there is no account
 // and the first-run wizard (providers, then a first Bot) shows until it is done.
-// On the managed service someone with no active organization, or suspended
-// in theirs, goes to /onboarding, which the managed build fills (plan 21.5);
+// On the managed service someone with no active organization, suspended in
+// theirs or on its waitlist, goes to /onboarding, which the managed build fills (plan 21.5);
 // every page under here has one. A request the managed build keeps while
 // the person signs in goes on where it waits (`resumeAfterSignIn`).
 

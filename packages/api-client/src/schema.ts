@@ -11732,6 +11732,8 @@ export interface components {
         webhookEndpointRatePerMin: number;
         uploadBytes: number;
       } | null;
+      /** @description The account is on the waitlist of the managed service: every route but a few (this one, its invitations, signing out) answers 403 `WAITLISTED` until it is let in. Absent where there is no waitlist, as on a self-hosted install. */
+      waitlisted?: boolean;
     };
     ApiKey: {
       /** Format: uuid */

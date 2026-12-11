@@ -4,8 +4,8 @@ import { meQuery } from '../app/api.js';
 import { isActive, webExtensions } from '../app/extensions.js';
 import { AuthCard } from '../features/auth/auth-form.js';
 
-// Where someone signed in lands without an active organization (none yet, or
-// suspended in theirs), and where an invite (`?invite=<id>`) arrives after
+// Where someone signed in lands without an active organization (none yet,
+// suspended in theirs, or on the managed service's waitlist), and where an invite (`?invite=<id>`) arrives after
 // sign-in or sign-up. The managed build fills it (plan 21.5): create an
 // organization, accept the invite, or pick another. A self-hosted install
 // always has one, so nobody stays here.

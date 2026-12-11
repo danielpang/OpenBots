@@ -11,6 +11,7 @@ import {
   signInToCloud,
   signInWithAppleToCloud,
 } from './cloud-sign-in';
+import { onWaitlist } from './waitlist';
 
 // OpenBots Cloud sign-in on iOS (./cloud-sign-in.ts), with the browser,
 // Apple and the server faked.
@@ -24,7 +25,7 @@ let fill = 1;
 const randomBytes = (length: number) => new Uint8Array(length).fill(fill++);
 
 /** A server that answers health, pairing and the sign-in calls; records what it was sent. */
-function server(pairStatus = 200) {
+function server(pairStatus = 200, waitlisted = false) {
   const calls: { url: string; method: string; body?: Record<string, unknown> }[] = [];
   const fetch: typeof globalThis.fetch = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -43,6 +44,11 @@ function server(pairStatus = 200) {
             })
           : Response.json({ detail: 'This pairing code is not valid.' }, { status: pairStatus });
       if (req.url.endsWith('/sign-in/social')) return Response.json({ token: 'never-stored' });
+      if (req.url.endsWith('/devices/pairings') && waitlisted)
+        return Response.json(
+          { status: 403, code: 'WAITLISTED', detail: 'You are on the waitlist.' },
+          { status: 403 },
+        );
       if (req.url.endsWith('/devices/pairings'))
         return Response.json({
           id: 'p',
@@ -189,6 +195,32 @@ describe('native Sign in with Apple', () => {
     expect(pair.body).not.toHaveProperty('codeVerifier');
     expect(result.host).toMatchObject({ ...cloudHost(CLOUD), deviceId: 'device-1' });
     expect(JSON.stringify(result)).not.toContain('apple.id.token');
+  });
+});
+
+describe('an account on the waitlist', () => {
+  it('says so, gets no key, and signs the session out', async () => {
+    const { fetch, calls } = server(200, true);
+    const signingIn = signInWithAppleToCloud({
+      cloudUrl: CLOUD,
+      deviceName: 'iPhone',
+      signInWithApple: async () => ({ identityToken: 'apple.id.token' }),
+      sha256Hex,
+      randomBytes,
+      fetch,
+    });
+    const error = await signingIn.catch((cause: unknown) => cause);
+    expect(onWaitlist(error)).toBe(true);
+    expect(calls.some((call) => call.url.endsWith('/api/v1/devices/pair'))).toBe(false);
+    expect(calls.at(-1)?.url).toBe(`${CLOUD}/api/auth/sign-out`);
+  });
+
+  it('is told apart from any other refusal', () => {
+    expect(onWaitlist({ status: 403, code: 'WAITLISTED' })).toBe(true);
+    expect(onWaitlist({ status: 403, code: 'NO_ORGANIZATION' })).toBe(false);
+    expect(onWaitlist({ status: 401, code: 'WAITLISTED' })).toBe(false);
+    expect(onWaitlist(new Error('WAITLISTED'))).toBe(false);
+    expect(onWaitlist(null)).toBe(false);
   });
 });
 

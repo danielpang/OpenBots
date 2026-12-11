@@ -164,6 +164,15 @@ describe('routes', () => {
     expect((await renderPath('/onboarding?invite=abc')).pathname).toBe('/onboarding');
   });
 
+  it('keeps someone on the waitlist at onboarding, even with an organization', async () => {
+    server.routes = { ...managed, '/api/v1/me': { ...me('member'), waitlisted: true } };
+    expect((await renderPath('/')).pathname).toBe('/onboarding');
+    expect((await renderPath('/onboarding')).pathname).toBe('/onboarding');
+    // A server that says nothing of a waitlist, or says no, leaves the app as it was.
+    server.routes = { ...managed, '/api/v1/me': { ...me('member'), waitlisted: false } };
+    expect((await renderPath('/onboarding')).pathname).toBe('/');
+  });
+
   it('sends an account whose email is not verified to sign in, which says why', async () => {
     server.routes = {
       ...managed,

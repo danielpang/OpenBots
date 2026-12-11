@@ -112,6 +112,11 @@ export interface Account {
    * or the API key's. Null when there is none, or they are not a member.
    */
   membership: { workspaceId: string; role: Role; suspended: boolean } | null;
+  /**
+   * On the managed service's waitlist (`ServerExtensions.waitlist`): only the
+   * requests it allows get this far. Absent where there is no waitlist.
+   */
+  waitlisted?: boolean;
 }
 
 /** The caller, set by `requireUser`: a member, not suspended, of the active organization. */

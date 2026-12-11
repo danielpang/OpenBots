@@ -11,14 +11,18 @@ import {
   reloadInto,
 } from './api.js';
 import { CreateOrganizationForm } from './create-organization.js';
+import { Waitlist } from './waitlist.js';
 
 // /onboarding on the managed service (plan 21.5). With an invite: join its
-// organization, no other step. Without one: someone with no organization
+// organization, no other step, which also lets them past the waitlist.
+// Without one: someone on the waitlist sees that (waitlist.tsx) and nothing
+// else; someone with no organization
 // creates theirs (one step, its name) and becomes its owner; someone
 // suspended in theirs, or removed from it, picks another or creates one.
 
 export function Onboarding({ me, invite }: { me: Me; invite?: string }) {
   if (invite) return <JoinInvite id={invite} me={me} />;
+  if (me.waitlisted) return <Waitlist me={me} />;
   return <NoOrganization me={me} />;
 }
 

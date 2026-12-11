@@ -6,6 +6,7 @@ import { packageName } from '@openbots/shared';
 
 export const PACKAGE_NAME = packageName('server');
 export type {
+  AccountWaitlist,
   ComputerUsageEvent,
   ComputerWorkKind,
   ComputerWorkRefusal,

@@ -152,4 +152,27 @@ export interface ServerExtensions {
    * It runs in the interval's organization's scope (db/scope.ts).
    */
   onComputerUsage?(event: ComputerUsageEvent, context: ExtensionContext): void | Promise<void>;
+  /**
+   * Holds new accounts back (the managed build's waitlist). Asked for every
+   * request made as a signed-in account, by a session or an API key, once
+   * its account is found and its email checked: `requireAccount`,
+   * `requireUser`, `requireAdmin` and the realtime, terminal and screen
+   * sockets. A held account gets 403 WAITLISTED on everything but the
+   * requests `allows` lets through, and `/me` says `waitlisted`. Refusing
+   * by default keeps a route added later closed to a held account. A throw
+   * fails the request.
+   */
+  waitlist?: AccountWaitlist;
+}
+
+/** What `ServerExtensions.waitlist` answers. */
+export interface AccountWaitlist {
+  /** Whether the account is held now. */
+  holds(userId: string, context: ExtensionContext): Promise<boolean>;
+  /**
+   * A request a held account may still make, by its method and its path
+   * (the whole path, such as `/api/v1/me`). Sockets have no request here and
+   * are refused.
+   */
+  allows(request: { method: string; path: string }): boolean;
 }
