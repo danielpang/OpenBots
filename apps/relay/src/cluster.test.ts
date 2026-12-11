@@ -16,6 +16,7 @@ import {
   wsUrl,
   type Closed,
   type HostIdentity,
+  earlyInItsMinute,
 } from './test/helpers.js';
 
 // Several relays in one process sharing one registry, behind a stand-in for
@@ -87,8 +88,11 @@ async function presence(relay: Relay, host: HostIdentity): Promise<boolean> {
 
 for (const kind of kinds) {
   describe(`relay cluster (${kind.name} registry)`, () => {
-    async function cluster(size: number, extra: Partial<RelayOptions> = {}) {
-      const registry = kind.make();
+    async function cluster(
+      size: number,
+      extra: Partial<RelayOptions> = {},
+      registry: Registry = kind.make(),
+    ) {
       const relays: Relay[] = [];
       for (let i = 0; i < size; i += 1) {
         relays.push(await startRelay({ registry, cluster: CLUSTER, replay: 'fly', ...extra }));
@@ -298,10 +302,11 @@ for (const kind of kinds) {
     });
 
     it('closes the stream 1008 past the host bytes of the minute counted on another relay', async () => {
-      const { relays, proxy } = await cluster(2, {
-        limits: { bytesPerMinute: 1_000 },
-        bytesFlushMs: 20,
-      });
+      const { relays, proxy } = await cluster(
+        2,
+        { limits: { bytesPerMinute: 1_000 }, bytesFlushMs: 20 },
+        earlyInItsMinute(kind.make()),
+      );
       const [a, b] = relays as [Relay, Relay];
       const host = makeHost();
       proxy.landOn(a, a);
