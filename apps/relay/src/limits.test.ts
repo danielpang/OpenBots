@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryRegistry, counterKey } from './registry.js';
 import {
+  earlyInItsMinute,
   connectClient,
   linkHost,
   makeHost,
@@ -126,7 +127,7 @@ describe('per-host limits without the registry', () => {
     const registry = new FlakyCounters();
     registry.broken = true;
     const relay = await startRelay({
-      registry,
+      registry: earlyInItsMinute(registry),
       limits: { bytesPerMinute: 1_000 },
       bytesFlushMs: 20,
     });
