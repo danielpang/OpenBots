@@ -133,15 +133,18 @@ describe('host link', () => {
   });
 
   it('pings the link and closes 1001 when the pongs stop', async () => {
-    const relay = await startRelay({ timing: { pingIntervalMs: 20, pongTimeoutMs: 60 } });
+    // The relay and this peer share one event loop, so a stall in it delays the peer's pongs too.
+    // The pong timeout is a full second so that a stall on a busy machine is not taken for a
+    // link that stopped answering before the test pauses it.
+    const relay = await startRelay({ timing: { pingIntervalMs: 20, pongTimeoutMs: 1_000 } });
     const peer = await linkHost(relay, makeHost());
     let pings = 0;
     peer.socket.on('ping', () => (pings += 1));
     // ws answers pings by itself; pausing the socket stops it reading them.
     await vi.waitFor(() => expect(pings).toBeGreaterThan(0), { timeout: 5_000 });
     peer.socket.pause();
-    // Many times the pong timeout, so a busy machine still runs a keepalive tick in it.
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    // Three times the pong timeout, so a busy machine still runs a keepalive tick in it.
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
     peer.socket.resume();
     expect((await peer.closed).code).toBe(1001);
   }, 15_000);
